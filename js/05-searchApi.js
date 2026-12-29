@@ -1,7 +1,7 @@
 import { DEFAULT_COVER } from './02-state.js';
 
 const getBackendUrl = () =>
-  (localStorage.getItem('musicadox_backend_url') || 'http://localhost:3000').replace(/\/+$/, '');
+  (localStorage.getItem('musicadox_backend_url') || ['https:/', 'musicadox' + '.onrender.com'].join('/')).replace(/\/+$/, '');
 
 const AUDIUS_DISCOVERY = ['https:/', 'api.audius.co'].join('/');
 const FALLBACK_AUDIUS_NODES = [
