@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="nebulosa">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#7c3aed" id="metaThemeColor" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Musicadox</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./css/01-variables.css" />
+  <link rel="stylesheet" href="./css/02-layout.css" />
+  <link rel="stylesheet" href="./css/03-components.css" />
+  <link rel="stylesheet" href="./css/04-player.css" />
+  <link rel="stylesheet" href="./css/05-overlays.css" />
+</head>
+<body>
+  <div id="appWallpaper" class="app-wallpaper"></div>
+  <div id="appWallpaperOverlay" class="app-wallpaper-overlay"></div>
+
+  <div id="appShell" class="app-shell">
+    <!-- CABECERA -->
+    <header class="app-header">
+      <div class="header-left">
+        <button id="btnOpenDrawer" class="icon-btn" aria-label="Menú" title="Menú">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+        <h1 class="app-logo">Musicadox</h1>
+      </div>
+
+      <div class="header-right">
+        <span id="sleepBadge" class="sleep-badge hidden" title="Temporizador activo">⏱️ 00:00</span>
+        <div id="networkStatus" class="network-pill online" title="Estado de conexión">
+          <span class="status-dot"></span>
+          <span id="networkText">En línea</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <main class="app-main">
+      <!-- INICIO -->
+      <section id="view-home" class="app-view active">
+        <div class="section-block">
+          <h2 class="section-title">Accesos Rápidos</h2>
+          <div class="quick-grid">
+            <button class="quick-card" data-action="open-liked">
+              <div class="quick-icon liked">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+              </div>
+              <div class="quick-info">
+                <span class="quick-name">Me Gusta</span>
+                <span id="homeLikedCount" class="quick-sub">0 pistas</span>
+              </div>
+            </button>
+
+            <button class="quick-card" data-action="scan-folder">
+              <div class="quick-icon scan">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+              </div>
+              <div class="quick-info">
+                <span class="quick-name">Escanear Carpeta</span>
+                <span class="quick-sub">Auto-detectar MP3</span>
+              </div>
+            </button>
+
+            <button class="quick-card" data-action="import-files">
+              <div class="quick-icon import">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              </div>
+              <div class="quick-info">
+                <span class="quick-name">Elegir Archivos</span>
+                <span class="quick-sub">Multiselección</span>
+              </div>
+            </button>
+
+            <button class="quick-card" data-action="go-downloads">
+              <div class="quick-icon offline">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+              </div>
+              <div class="quick-info">
+                <span class="quick-name">Modo Offline</span>
+                <span id="homeOfflineCount" class="quick-sub">0 guardadas</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-header-row">
+            <h2 class="section-title">Reproducido recientemente</h2>
+            <button id="btnPlayRecentAll" class="text-btn hidden">Reproducir todo</button>
+          </div>
+          <div id="recentTracksList" class="track-list">
+            <div class="empty-state">
+              <p>Aún no has reproducido música</p>
+              <small>Busca canciones en línea o importa tus MP3 locales</small>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- BUSCAR -->
+      <section id="view-search" class="app-view">
+        <div class="search-bar-wrap">
+          <div class="search-input-box">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input
+              type="search"
+              id="searchInput"
+              placeholder="Buscar canción, artista o cover..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="btnClearSearch" class="clear-input-btn hidden" aria-label="Limpiar">✕</button>
+          </div>
+        </div>
+
+        <div id="searchStatusBanner" class="info-banner hidden"></div>
+
+        <div id="searchResultsList" class="track-list">
+          <div class="empty-state">
+            <p>Explora música sin límites</p>
+            <small>Escribe un artista o canción. Tolerante a errores de escritura.</small>
+          </div>
+        </div>
+      </section>
+
+      <!-- DESCARGAS -->
+      <section id="view-downloads" class="app-view">
+        <div class="section-header-row">
+          <h2 class="section-title">Gestor de Descargas</h2>
+          <span id="storageUsedBadge" class="chip-badge">0 MB usados</span>
+        </div>
+
+        <div id="activeDownloadsSection" class="section-block hidden">
+          <h3 class="sub-label">Descargando ahora</h3>
+          <div id="activeDownloadsList" class="track-list"></div>
+        </div>
+
+        <div class="section-block">
+          <h3 class="sub-label">Disponibles sin internet</h3>
+          <div id="downloadedTracksList" class="track-list">
+            <div class="empty-state">
+              <p>No tienes descargas internas</p>
+              <small>Descarga desde el buscador para escuchar offline o exportar al teléfono</small>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- BIBLIOTECA -->
+      <section id="view-library" class="app-view">
+        <div class="section-header-row">
+          <h2 class="section-title">Tu Biblioteca</h2>
+          <div class="library-actions">
+            <button id="btnLibScan" class="pill-btn" title="Escanear carpeta">Carpeta</button>
+            <button id="btnLibImport" class="pill-btn primary" title="Importar archivos">+ Importar</button>
+          </div>
+        </div>
+
+        <div class="filter-pills" id="libraryFilters">
+          <button class="filter-chip active" data-filter="all">Todas</button>
+          <button class="filter-chip" data-filter="liked">Me Gusta</button>
+          <button class="filter-chip" data-filter="downloaded">Descargadas</button>
+          <button class="filter-chip" data-filter="local">Importadas</button>
+        </div>
+
+        <div id="libraryTracksList" class="track-list">
+          <div class="empty-state">
+            <p>Tu biblioteca está vacía</p>
+            <small>Importa música de tu dispositivo sin gastar espacio extra</small>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- MINI REPRODUCTOR FLOTANTE -->
+    <div id="miniPlayer" class="mini-player hidden" role="button" tabindex="0">
+      <div class="mini-progress-bar">
+        <div id="miniProgressFill" class="mini-progress-fill"></div>
+      </div>
+      <div class="mini-content">
+        <img
+          id="miniCover"
+          class="mini-cover"
+          src="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%233b0764'/%3E%3Ccircle cx='50' cy='50' r='22' fill='none' stroke='%23a78bfa' stroke-width='3'/%3E%3C/svg%3E"
+          alt=""
+        />
+        <div class="mini-meta">
+          <div id="miniTitle" class="mini-title">Sin reproducción</div>
+          <div id="miniArtist" class="mini-artist">Musicadox</div>
+        </div>
+        <div class="mini-controls" onclick="event.stopPropagation()">
+          <button id="btnMiniLike" class="icon-btn sm" aria-label="Me gusta">🤍</button>
+          <button id="btnMiniPlay" class="icon-btn play-sm" aria-label="Reproducir o pausar">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+          </button>
+          <button id="btnMiniNext" class="icon-btn sm" aria-label="Siguiente">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.2"></line></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- BARRA DE NAVEGACIÓN INFERIOR -->
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-tab="home">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+        <span class="nav-label">Inicio</span>
+      </button>
+      <button class="nav-item" data-tab="search">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <span class="nav-label">Buscar</span>
+      </button>
+      <button class="nav-item" data-tab="downloads">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        <span class="nav-label">Descargas</span>
+      </button>
+      <button class="nav-item" data-tab="library">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+        <span class="nav-label">Biblioteca</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- REPRODUCTOR PANTALLA COMPLETA -->
+  <div id="fullPlayer" class="full-player hidden">
+    <div id="fullPlayerAmbient" class="player-ambient-bg"></div>
+
+    <div class="player-header" id="playerDragHeader">
+      <button id="btnMinimizePlayer" class="icon-btn" aria-label="Minimizar">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </button>
+      <div class="player-header-center">
+        <span class="player-playing-from">REPRODUCIENDO</span>
+        <span id="playerSourceLabel" class="player-source-tag">Biblioteca</span>
+      </div>
+      <div class="player-header-right">
+        <button id="btnPocketMode" class="icon-btn" title="Modo Bolsillo">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+        </button>
+        <button id="btnPlayerOptions" class="icon-btn" title="Opciones">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="12" cy="5" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="12" cy="19" r="2"></circle></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- CARÁTULA + VISUALIZADOR -->
+    <div id="playerArtworkStage" class="player-artwork-stage">
+      <div class="visualizer-wrapper">
+        <canvas id="audioVisualizer" width="320" height="320"></canvas>
+        <div class="artwork-card">
+          <img
+            id="playerCover"
+            src="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 300 300'%3E%3Crect width='300' height='300' fill='%232e1065'/%3E%3Ccircle cx='150' cy='150' r='64' fill='none' stroke='%23a78bfa' stroke-width='4'/%3E%3C/svg%3E"
+            alt=""
+          />
+          <button id="btnEditCover" class="cover-action-fab" title="Editar o descargar portada">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- LETRA SINCRONIZADA -->
+    <div id="playerLyricsStage" class="player-lyrics-stage hidden">
+      <div class="lyrics-toolbar">
+        <span id="lyricsSyncStatus" class="lyrics-status-tag">Buscando letra...</span>
+        <button id="btnToggleLyricsTools" class="icon-btn sm" title="Ajustar o buscar letra">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        </button>
+      </div>
+
+      <div id="lyricsToolsPanel" class="lyrics-tools-panel hidden">
+        <div class="lyrics-search-row">
+          <input type="text" id="lyricsManualQuery" placeholder="Buscar letra (ej. Ado Odo)..." />
+          <button id="btnSearchLyricsManual" class="pill-btn primary">Buscar</button>
+        </div>
+        <div class="lyrics-offset-row">
+          <span>Sincronía:</span>
+          <button id="btnOffsetMinus" class="pill-btn">-0.5s</button>
+          <span id="lyricsOffsetVal">0.0s</span>
+          <button id="btnOffsetPlus" class="pill-btn">+0.5s</button>
+        </div>
+      </div>
+
+      <div id="lyricsScrollContainer" class="lyrics-scroll">
+        <p class="lyric-line active">Toca el botón de búsqueda si no aparece automáticamente</p>
+      </div>
+    </div>
+
+    <!-- CONTROLES -->
+    <div class="player-controls-area">
+      <div class="player-track-row">
+        <div class="player-track-meta">
+          <h2 id="playerTitle" class="player-title">Título de la canción</h2>
+          <p id="playerArtist" class="player-artist">Artista</p>
+        </div>
+        <button id="btnPlayerLike" class="icon-btn like-lg" aria-label="Me gusta">🤍</button>
+      </div>
+
+      <div class="player-progress-wrap">
+        <input type="range" id="playerSeekBar" min="0" max="100" value="0" step="0.1" />
+        <div class="player-time-row">
+          <span id="playerCurrentTime">0:00</span>
+          <span id="playerTotalTime">0:00</span>
+        </div>
+      </div>
+
+      <div class="player-main-buttons">
+        <button id="btnShuffle" class="icon-btn control-sec" title="Aleatorio">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>
+        </button>
+        <button id="btnPrev" class="icon-btn control-main" title="Anterior">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.4"></line></svg>
+        </button>
+        <button id="btnPlayPause" class="play-circle-btn" title="Reproducir / Pausar">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+        </button>
+        <button id="btnNext" class="icon-btn control-main" title="Siguiente">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.4"></line></svg>
+        </button>
+        <button id="btnRepeat" class="icon-btn control-sec" title="Repetir">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+        </button>
+      </div>
+
+      <div class="player-bottom-bar">
+        <button id="btnToggleLyrics" class="bottom-pill-btn">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+          Letra
+        </button>
+        <button id="btnOpenQueue" class="bottom-pill-btn">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+          Cola
+        </button>
+        <button id="btnOpenAudioSettings" class="bottom-pill-btn">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+          Audio / EQ
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MENÚ HAMBURGUESA -->
+  <div id="drawerBackdrop" class="overlay-backdrop hidden"></div>
+  <aside id="sideDrawer" class="side-drawer hidden">
+    <div class="drawer-header">
+      <div class="drawer-brand">
+        <span class="drawer-logo-dot">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+        </span>
+        <div>
+          <strong>Musicadox</strong>
+          <small>Versión 2.8</small>
+        </div>
+      </div>
+      <button id="btnCloseDrawer" class="icon-btn">✕</button>
+    </div>
+
+    <div class="drawer-menu">
+      <button class="drawer-item" data-modal="modalThemes">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"></circle><circle cx="17.5" cy="10.5" r=".5"></circle><circle cx="8.5" cy="7.5" r=".5"></circle><circle cx="6.5" cy="12.5" r=".5"></circle><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path></svg>
+        Estilos y Fondos
+      </button>
+      <button class="drawer-item" data-modal="modalEqualizer">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+        Ecualizador y Velocidad
+      </button>
+      <button class="drawer-item" data-modal="modalSleepTimer">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+        Temporizador de Apagado
+      </button>
+      <button class="drawer-item" data-modal="modalBackup">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+        Respaldo y Almacenamiento
+      </button>
+      <button class="drawer-item" data-modal="modalHelp">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        Ayuda y Guía Rápida
+      </button>
+      <hr class="drawer-divider" />
+      <button id="btnCheckUpdates" class="drawer-item">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+        Buscar Actualizaciones
+      </button>
+    </div>
+  </aside>
+
+  <!-- MODALES -->
+  <div id="modalBackdrop" class="overlay-backdrop hidden"></div>
+
+  <div id="modalThemes" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3>Estilos y Fondos</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body">
+      <label class="modal-label">8 Temas de Color</label>
+      <div id="themeGrid" class="theme-grid"></div>
+      <label class="modal-label">Fondos Sugeridos</label>
+      <div id="presetWallpapersGrid" class="wallpaper-grid"></div>
+      <label class="modal-label">Fondo Personalizado</label>
+      <div class="row-actions">
+        <button id="btnUploadWallpaper" class="pill-btn primary">Elegir de galería</button>
+        <button id="btnResetWallpaper" class="pill-btn">Quitar fondo</button>
+      </div>
+      <div class="slider-group">
+        <div class="slider-header"><span>Visibilidad del fondo</span><span id="wallpaperOpacityVal">45%</span></div>
+        <input type="range" id="wallpaperOpacitySlider" min="10" max="85" value="45" />
+      </div>
+    </div>
+  </div>
+
+  <div id="modalEqualizer" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3>Audio, Ecualizador y Velocidad</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body">
+      <label class="modal-label">Perfiles de Ecualizador</label>
+      <div id="eqPresetsGrid" class="eq-grid">
+        <button class="eq-btn active" data-eq="normal">Normal</button>
+        <button class="eq-btn" data-eq="bass">Bajos Extra</button>
+        <button class="eq-btn" data-eq="vocal">Vocal / Acústico</button>
+        <button class="eq-btn" data-eq="electronic">Electrónica</button>
+      </div>
+      <div class="toggle-row">
+        <div><strong>Normalizador de volumen</strong><small>Equilibra canciones muy bajas o muy altas</small></div>
+        <input type="checkbox" id="toggleNormalizer" class="switch-input" />
+      </div>
+      <label class="modal-label">Velocidad de reproducción</label>
+      <div id="speedPresetsGrid" class="speed-grid">
+        <button class="speed-btn" data-speed="0.75">0.75x</button>
+        <button class="speed-btn active" data-speed="1">1x</button>
+        <button class="speed-btn" data-speed="1.25">1.25x</button>
+        <button class="speed-btn" data-speed="1.5">1.5x</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modalSleepTimer" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3>Temporizador de Apagado</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body">
+      <div class="quick-timer-row">
+        <button class="pill-btn timer-preset" data-mins="15">15 min</button>
+        <button class="pill-btn timer-preset" data-mins="30">30 min</button>
+        <button class="pill-btn timer-preset" data-mins="45">45 min</button>
+        <button class="pill-btn timer-preset" data-mins="60">60 min</button>
+      </div>
+      <label class="modal-label" for="customTimerInput">Minutos exactos (1 - 999)</label>
+      <div class="custom-timer-box">
+        <input type="text" id="customTimerInput" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="Ej. 20" />
+        <button id="btnStartCustomTimer" class="pill-btn primary">Iniciar</button>
+      </div>
+      <button id="btnCancelTimer" class="pill-btn danger full-width hidden">Cancelar temporizador activo</button>
+    </div>
+  </div>
+
+  <div id="modalCoverEditor" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3>Carátula e Información</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body">
+      <div class="cover-preview-row">
+        <img id="editorCoverPreview" src="" alt="" />
+        <div class="cover-preview-actions">
+          <button id="btnDownloadCoverImg" class="pill-btn primary">Descargar imagen</button>
+          <button id="btnChangeCoverImg" class="pill-btn">Cambiar portada (1:1)</button>
+        </div>
+      </div>
+      <label class="modal-label">Editar Título</label>
+      <input type="text" id="editTrackTitleInput" class="modal-input" />
+      <label class="modal-label">Editar Artista</label>
+      <input type="text" id="editTrackArtistInput" class="modal-input" />
+      <button id="btnSaveTrackMeta" class="pill-btn primary full-width">Guardar cambios</button>
+    </div>
+  </div>
+
+  <div id="modalQueue" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3>Cola de Reproducción</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body"><div id="queueListContainer" class="track-list compact"></div></div>
+  </div>
+
+  <div id="modalTrackActions" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3 id="actionModalTrackTitle">Opciones de canción</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body action-sheet-list">
+      <button id="actPlayNext" class="sheet-action-btn">Reproducir a continuación</button>
+      <button id="actDownloadApp" class="sheet-action-btn">Guardar en Musicadox (Offline)</button>
+      <button id="actExportDevice" class="sheet-action-btn">Exportar archivo MP3 al celular</button>
+      <button id="actEditTrack" class="sheet-action-btn">Editar portada y datos</button>
+      <button id="actRemoveTrack" class="sheet-action-btn danger">Quitar de Musicadox</button>
+    </div>
+  </div>
+
+  <div id="modalConfirmDelete" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3>¿Quitar de Musicadox?</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body">
+      <p id="confirmDeleteMsg" class="confirm-text">Esta canción se quitará de Musicadox. El archivo original de tu celular NO se borrará.</p>
+      <div class="row-actions end">
+        <button class="pill-btn close-modal">Cancelar</button>
+        <button id="btnConfirmDeleteYes" class="pill-btn danger">Sí, quitar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modalBackup" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3>Respaldo y Almacenamiento</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body">
+      <p id="backupStorageSummary" class="confirm-text">Calculando espacio...</p>
+      <div class="action-sheet-list">
+        <button id="btnExportBackup" class="sheet-action-btn">Exportar respaldo (Favoritos y ajustes)</button>
+        <button id="btnImportBackup" class="sheet-action-btn">Restaurar respaldo desde archivo</button>
+        <button id="btnRestoreIgnored" class="sheet-action-btn">Restaurar canciones ocultas al escanear</button>
+        <button id="btnRepairCache" class="sheet-action-btn">Reparar interfaz (Sin borrar música)</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modalHelp" class="bottom-modal hidden">
+    <div class="modal-handle"></div>
+    <div class="modal-header"><h3>Ayuda y Guía Rápida</h3><button class="icon-btn close-modal">✕</button></div>
+    <div class="modal-body help-accordion">
+      <details open>
+        <summary>¿Cómo importo música sin gastar espacio?</summary>
+        <p>Usa <strong>Escanear Carpeta</strong> o <strong>Elegir Archivos</strong>. Musicadox lee tus canciones sin duplicarlas. Si quitas una canción de la app, tu archivo original del celular permanece intacto.</p>
+      </details>
+      <details>
+        <summary>Descargar en la app vs Guardar en el celular</summary>
+        <p>Al tocar <strong>Descargar</strong> en una búsqueda, se guarda dentro de Musicadox para oírla sin internet. Si quieres el archivo <code>.mp3</code> en tu carpeta Descargas, toca los 3 puntos (⋮) y elige <strong>Exportar archivo MP3 al celular</strong>.</p>
+      </details>
+      <details>
+        <summary>Reproducción con pantalla apagada y audífonos</summary>
+        <p>Instala Musicadox desde Chrome ("Añadir a pantalla de inicio"). Si Android detiene la música tras varios minutos apagado, ve a Ajustes del teléfono → Aplicaciones → Chrome/Musicadox → Batería → selecciona <strong>Sin restricciones</strong>.</p>
+      </details>
+      <details>
+        <summary>Letras sincronizadas</summary>
+        <p>Toca <strong>Letra</strong> en el reproductor. Puedes tocar cualquier línea para saltar a ese segundo de la canción o usar el engrane para ajustar el tiempo (-0.5s / +0.5s) o buscar otra versión.</p>
+      </details>
+    </div>
+  </div>
+
+  <div id="pocketModeOverlay" class="pocket-overlay hidden">
+    <div class="pocket-content">
+      <div class="pocket-shield">
+        <svg viewBox="0 0 24 24" width="54" height="54" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+      </div>
+      <h2>Modo Bolsillo Activo</h2>
+      <p>Pantalla protegida contra toques accidentales</p>
+      <button id="btnUnlockPocket" class="pocket-unlock-btn">Mantén presionado 1.5s para desbloquear</button>
+      <div class="pocket-progress"><div id="pocketUnlockFill"></div></div>
+    </div>
+  </div>
+
+  <input type="file" id="hiddenAudioInput" accept="audio/*" multiple class="hidden" />
+  <input type="file" id="hiddenWallpaperInput" accept="image/*" class="hidden" />
+  <input type="file" id="hiddenCoverInput" accept="image/*" class="hidden" />
+  <input type="file" id="hiddenBackupInput" accept=".json" class="hidden" />
+
+  <div id="toastNotification" class="toast-msg hidden"></div>
+
+  <script type="module" src="./js/12-app.js"></script>
+</body>
+</html>
