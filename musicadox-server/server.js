@@ -5,6 +5,7 @@ const youtubedl = require('yt-dlp-exec');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { buildSearchQueries, pickBestVerifiedMatch } = require('./matcher');
 
 const app = express();
 app.use((req, res, next) => {
@@ -43,24 +44,7 @@ function setBoundedCache(map, key, value, max = 300) {
   map.set(key, value);
 }
 
-function buildSearchQueries(raw) {
-  const clean = (raw || '')
-    .replace(/[【】\[\]()「」『』|•·]/g, ' ')
-    .replace(/official|music video|mv|lyric video|lyrics|audio|full|ver\.?|version|歌ってみた|歌いました|cover/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const latinOnly = clean
-    .replace(/[^\x20-\x7E]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const list = [];
-  if (clean) list.push(clean);
-  if (latinOnly && latinOnly.length >= 2 && latinOnly !== clean) list.push(latinOnly);
-  return list;
-}
-
+// MOTOR 1: YouTube directo (pista 100% original)
 async function resolveFromYouTubeDirect(videoId) {
   const watchUrl = ['https:/', 'youtube.com', `watch?v=${videoId}`].join('/');
   try {
@@ -84,76 +68,82 @@ async function resolveFromYouTubeDirect(videoId) {
   return null;
 }
 
-async function resolveFromAudiusApi(queries, expectedDuration = 0) {
+// MOTOR 2: SoundCloud con verificación estricta de artista + título + duración
+async function resolveFromSoundCloudVerified(queries, expectedTitle, expectedArtist, expectedDuration) {
+  for (const q of queries) {
+    try {
+      const info = await Promise.race([
+        youtubedl(`scsearch3:${q}`, {
+          dumpSingleJson: true,
+          noCheckCertificates: true,
+          noWarnings: true,
+          socketTimeout: 10,
+          retries: 0,
+          format: 'http_mp3_1_0/bestaudio[protocol^=http]/bestaudio'
+        }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 10000))
+      ]);
+
+      const rawEntries = info && Array.isArray(info.entries) ? info.entries : info ? [info] : [];
+      const candidates = rawEntries
+        .filter((e) => e && (e.webpage_url || e.url))
+        .map((e) => ({
+          title: e.title || '',
+          artist: e.uploader || e.channel || '',
+          duration: Number(e.duration) || 0,
+          webpage_url: e.webpage_url || '',
+          url: e.url || ''
+        }));
+
+      const best = pickBestVerifiedMatch(candidates, expectedTitle, expectedArtist, expectedDuration);
+      if (best) {
+        const targetUrl = best.webpage_url || best.url;
+        if (best.url && best.url.startsWith('http') && !best.url.includes('.m3u8')) {
+          return { type: 'direct', target: targetUrl, url: best.url, ts: Date.now() };
+        }
+        return { type: 'temp_file', target: targetUrl, url: null, ts: Date.now() };
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+// MOTOR 3: Audius con verificación estricta (nunca devuelve canción de otro artista al azar)
+async function resolveFromAudiusVerified(queries, expectedTitle, expectedArtist, expectedDuration) {
   for (const q of queries) {
     for (const node of AUDIUS_NODES) {
       try {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 3500);
         const res = await fetch(
-          `${node}/v1/tracks/search?query=${encodeURIComponent(q)}&limit=6&app_name=Musicadox`,
+          `${node}/v1/tracks/search?query=${encodeURIComponent(q)}&limit=8&app_name=Musicadox`,
           { signal: ctrl.signal, headers: { 'User-Agent': BROWSER_UA } }
         );
         clearTimeout(timer);
         if (!res.ok) continue;
 
         const json = await res.json();
-        const tracks = (Array.isArray(json.data) ? json.data : []).filter(
-          (t) => t && t.id && (t.duration || 0) >= 35
-        );
-        if (!tracks.length) continue;
+        const tracks = Array.isArray(json.data) ? json.data : [];
+        const candidates = tracks
+          .filter((t) => t && t.id)
+          .map((t) => ({
+            id: t.id,
+            title: t.title || '',
+            artist: (t.user && t.user.name) || '',
+            duration: Number(t.duration) || 0
+          }));
 
-        if (expectedDuration > 15) {
-          const closeMatch = tracks.find(
-            (t) => Math.abs((Number(t.duration) || 0) - expectedDuration) <= 8
-          );
-          if (closeMatch) {
-            return {
-              type: 'direct',
-              target: `audius_${closeMatch.id}`,
-              url: `${node}/v1/tracks/${closeMatch.id}/stream?app_name=Musicadox`,
-              ts: Date.now()
-            };
-          }
+        const best = pickBestVerifiedMatch(candidates, expectedTitle, expectedArtist, expectedDuration);
+        if (best) {
+          return {
+            type: 'direct',
+            target: `audius_${best.id}`,
+            url: `${node}/v1/tracks/${best.id}/stream?app_name=Musicadox`,
+            ts: Date.now()
+          };
         }
-
-        const best = tracks[0];
-        return {
-          type: 'direct',
-          target: `audius_${best.id}`,
-          url: `${node}/v1/tracks/${best.id}/stream?app_name=Musicadox`,
-          ts: Date.now()
-        };
       } catch (_) {}
     }
-  }
-  return null;
-}
-
-async function resolveFromSoundCloud(queries) {
-  for (const q of queries) {
-    try {
-      const info = await Promise.race([
-        youtubedl(`scsearch1:${q}`, {
-          dumpSingleJson: true,
-          noCheckCertificates: true,
-          noWarnings: true,
-          noPlaylist: true,
-          socketTimeout: 9,
-          retries: 0,
-          format: 'http_mp3_1_0/bestaudio[protocol^=http]/bestaudio'
-        }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 9000))
-      ]);
-      const item = info && Array.isArray(info.entries) ? info.entries[0] : info;
-      if (!item) continue;
-      const targetUrl = item.webpage_url || item.url;
-      if (!targetUrl) continue;
-      if (item.url && item.url.startsWith('http') && !item.url.includes('.m3u8')) {
-        return { type: 'direct', target: targetUrl, url: item.url, ts: Date.now() };
-      }
-      return { type: 'temp_file', target: targetUrl, url: null, ts: Date.now() };
-    } catch (_) {}
   }
   return null;
 }
@@ -170,29 +160,33 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
 
   const task = (async () => {
     const saved = metaCache.get(videoId) || {};
-    const rawTitle = fallbackTitle || saved.title || '';
+    const expectedTitle = fallbackTitle || saved.title || '';
+    const expectedArtist = saved.artist || '';
     const expectedDuration = Number(saved.duration) || 0;
-    const queries = buildSearchQueries(rawTitle);
+    const queries = buildSearchQueries(expectedTitle, expectedArtist);
 
+    // 1. YouTube directo
     const yt = await resolveFromYouTubeDirect(videoId);
     if (yt) {
       setBoundedCache(urlCache, videoId, yt);
       return yt;
     }
 
-    const audius = await resolveFromAudiusApi(queries, expectedDuration);
-    if (audius) {
-      setBoundedCache(urlCache, videoId, audius);
-      return audius;
-    }
-
-    const sc = await resolveFromSoundCloud(queries);
+    // 2. SoundCloud verificado (tiene mucho más catálogo de Ado, covers y Vocaloid que Audius)
+    const sc = await resolveFromSoundCloudVerified(queries, expectedTitle, expectedArtist, expectedDuration);
     if (sc) {
       setBoundedCache(urlCache, videoId, sc);
       return sc;
     }
 
-    throw new Error('Sin fuente disponible');
+    // 3. Audius verificado (solo si el título y artista coinciden de verdad)
+    const audius = await resolveFromAudiusVerified(queries, expectedTitle, expectedArtist, expectedDuration);
+    if (audius) {
+      setBoundedCache(urlCache, videoId, audius);
+      return audius;
+    }
+
+    throw new Error('Pista exacta no disponible');
   })();
 
   inFlightResolves.set(videoId, task);
@@ -318,7 +312,7 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v5.2 Search-Unbound activo');
+  res.send('Musicadox Backend v5.3 Exact-Matcher activo');
 });
 
 app.get('/api/search', async (req, res) => {
@@ -336,11 +330,12 @@ app.get('/api/search', async (req, res) => {
     try {
       const result = await ytSearch(q);
       videos = (result.videos || []).slice(0, 30).map((v) => {
-        setBoundedCache(metaCache, v.videoId, { title: v.title, duration: v.seconds || 0 });
+        const artistName = v.author?.name || 'YouTube';
+        setBoundedCache(metaCache, v.videoId, { title: v.title, artist: artistName, duration: v.seconds || 0 });
         return {
           id: v.videoId,
           title: v.title,
-          artist: v.author?.name || 'YouTube',
+          artist: artistName,
           duration: v.seconds || 0,
           coverUrl: v.thumbnail
         };
@@ -359,13 +354,14 @@ app.get('/api/search', async (req, res) => {
       videos = entries
         .filter((e) => e && e.id && e.title)
         .map((e) => {
-          setBoundedCache(metaCache, e.id, { title: e.title, duration: Number(e.duration) || 0 });
+          const artistName = e.uploader || e.channel || 'YouTube';
+          setBoundedCache(metaCache, e.id, { title: e.title, artist: artistName, duration: Number(e.duration) || 0 });
           return {
             id: e.id,
             title: e.title,
-            artist: e.uploader || e.channel || 'YouTube',
+            artist: artistName,
             duration: Number(e.duration) || 0,
-            coverUrl: e.thumbnail || `https://ytimg.com{e.id}/hqdefault.jpg`
+            coverUrl: e.thumbnail || ['https:/', 'ytimg.com', 'vi', e.id, 'hqdefault.jpg'].join('/')
           };
         });
     }
@@ -401,4 +397,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v5.2 Search-Unbound activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v5.3 Exact-Matcher activo en puerto ${PORT}`));
