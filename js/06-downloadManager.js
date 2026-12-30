@@ -2,12 +2,17 @@ import { bus } from './01-eventBus.js';
 import { state, DEFAULT_COVER } from './02-state.js';
 import { storage } from './03-storage.js';
 
+// WAV silencioso de 1 segundo para evitar que Android congele la red al minimizar la app durante una descarga
+const SILENT_WAV =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 class DownloadManager {
   constructor() {
     this.activeSet = new Set();
     this.queue = [];
     this.isProcessingQueue = false;
     this.wakeLock = null;
+    this.keepAliveAudio = null;
   }
 
   isDownloading(trackId) {
@@ -18,21 +23,41 @@ class DownloadManager {
     return state.tracks.some((t) => t.id === trackId && t.audioBlob instanceof Blob);
   }
 
-  async _acquireWakeLock() {
+  async _startBackgroundKeepAlive() {
     try {
       if ('wakeLock' in navigator && !this.wakeLock) {
         this.wakeLock = await navigator.wakeLock.request('screen');
       }
     } catch (_) {}
+
+    // Si no hay música sonando, mantener un flujo silencioso para que Android no corte el internet al salir
+    if (!state.isPlaying && !this.keepAliveAudio) {
+      try {
+        this.keepAliveAudio = new Audio(SILENT_WAV);
+        this.keepAliveAudio.loop = true;
+        this.keepAliveAudio.volume = 0.01;
+        await this.keepAliveAudio.play();
+      } catch (_) {
+        this.keepAliveAudio = null;
+      }
+    }
   }
 
-  async _releaseWakeLock() {
+  async _stopBackgroundKeepAlive() {
     try {
       if (this.wakeLock) {
         await this.wakeLock.release();
         this.wakeLock = null;
       }
     } catch (_) {}
+
+    if (this.keepAliveAudio) {
+      try {
+        this.keepAliveAudio.pause();
+        this.keepAliveAudio.src = '';
+      } catch (_) {}
+      this.keepAliveAudio = null;
+    }
   }
 
   async downloadToApp(track) {
@@ -64,7 +89,7 @@ class DownloadManager {
   async _processNextInQueue() {
     if (this.isProcessingQueue || this.queue.length === 0) return;
     this.isProcessingQueue = true;
-    await this._acquireWakeLock();
+    await this._startBackgroundKeepAlive();
 
     const track = this.queue.shift();
 
@@ -127,14 +152,14 @@ class DownloadManager {
       bus.emit('TOAST', `✅ "${track.title}" lista sin internet`);
     } catch (err) {
       console.error('[DownloadManager] Fallo:', err);
-      bus.emit('TOAST', `❌ No disponible en servidor: "${track.title}"`);
+      bus.emit('TOAST', `❌ No se pudo descargar "${track.title}"`);
     } finally {
       this.activeSet.delete(track.id);
       state.activeDownloads.delete(track.id);
       bus.emit('DOWNLOADS_UPDATED');
       this.isProcessingQueue = false;
       if (this.queue.length === 0) {
-        await this._releaseWakeLock();
+        await this._stopBackgroundKeepAlive();
       }
       this._processNextInQueue();
     }
@@ -153,8 +178,7 @@ class DownloadManager {
       const reader = response.body ? response.body.getReader() : null;
 
       if (!reader) {
-        const b = await response.blob();
-        return b;
+        return await response.blob();
       }
 
       const chunks = [];
