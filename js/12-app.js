@@ -1,47 +1,46 @@
-import { state, DEFAULT_COVER } from './02-state.js';
+import { state } from './02-state.js';
 import { storage } from './03-storage.js';
+import { audioEngine } from './04-audioEngine.js';
 import { ui } from './11-ui.js';
-import './09-lyricsManager.js';
-import './10-visualizer.js';
 
 async function bootstrap() {
   try {
     await storage.init();
 
-    // Restaurar ajustes y recientes
     const savedSettings = await storage.getMeta('settings');
-    if (savedSettings) {
-      state.settings = { ...state.settings, ...savedSettings };
+    if (savedSettings && typeof savedSettings === 'object') {
+      Object.assign(state.settings, savedSettings);
     }
 
-    const savedRecent = await storage.getMeta('recentIds', []);
+    const savedPlaylists = await storage.getMeta('playlists');
+    if (Array.isArray(savedPlaylists)) {
+      state.playlists = savedPlaylists;
+    }
+
+    const savedRecent = await storage.getMeta('recentIds');
     if (Array.isArray(savedRecent)) {
       state.recentIds = savedRecent;
     }
 
-    // Cargar pistas guardadas y regenerar URLs temporales para portadas Blob
     const storedTracks = await storage.getAllTracks();
-    state.tracks = storedTracks
-      .map((t) => {
-        let coverUrl = t.coverUrl || DEFAULT_COVER;
-        if (t.coverBlob instanceof Blob) {
-          coverUrl = URL.createObjectURL(t.coverBlob);
-        }
-        return { ...t, coverUrl };
-      })
-      .sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    state.tracks = storedTracks.map((t) => {
+      if (t.coverBlob instanceof Blob) {
+        t.coverUrl = URL.createObjectURL(t.coverBlob);
+      }
+      return t;
+    });
 
-    // Iniciar interfaz
     ui.init();
 
-    // Registrar Service Worker para PWA y modo offline
+    if (state.settings.eqPreset) {
+      audioEngine.applyEqPreset(state.settings.eqPreset);
+    }
+
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch((err) => {
-        console.warn('[SW] Registro omitido:', err);
-      });
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
   } catch (err) {
-    console.error('[App] Error crítico en arranque:', err);
+    console.error('[App] Error critico en arranque:', err);
   }
 }
 
@@ -50,6 +49,7 @@ if (document.readyState === 'loading') {
 } else {
   bootstrap();
 }
+
 // Evitar que el botón "Atrás" de Android cierre la app y cancele descargas activas
 window.history.pushState({ musicadox: true }, '');
 window.addEventListener('popstate', () => {
@@ -59,7 +59,7 @@ window.addEventListener('popstate', () => {
     nowPlaying.classList.remove('active');
     return;
   }
-  const homeNav = document.querySelector('.nav-item[data-view="homeView"]');
+  const homeNav = document.querySelector('[data-tab="home"]');
   if (homeNav && !homeNav.classList.contains('active')) {
     homeNav.click();
   }
