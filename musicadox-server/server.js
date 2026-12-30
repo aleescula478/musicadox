@@ -20,7 +20,21 @@ const titleCache = new Map();
 const BROWSER_UA =
   'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
 
-function setBoundedCache(map, key, value, max = 200) {
+// Instancias públicas de Piped e Invidious para extraer audio directo de YouTube sin bloqueo de IP
+const PIPED_INSTANCES = [
+  ['https:/', 'pipedapi.kavin.rocks'].join('/'),
+  ['https:/', 'pipedapi.adminforge.de'].join('/'),
+  ['https:/', 'api.piped.yt'].join('/'),
+  ['https:/', 'pipedapi.drgns.space'].join('/')
+];
+
+const INVIDIOUS_INSTANCES = [
+  ['https:/', 'inv.nadeko.net'].join('/'),
+  ['https:/', 'invidious.nerdvpn.de'].join('/'),
+  ['https:/', 'yt.artemislena.eu'].join('/')
+];
+
+function setBoundedCache(map, key, value, max = 250) {
   if (map.size >= max) {
     const firstKey = map.keys().next().value;
     map.delete(firstKey);
@@ -36,31 +50,81 @@ function normalizeSearchTitle(raw) {
     .trim();
 }
 
-async function resolveSoundCloudDirect(query) {
-  if (!query) return null;
+// MOTOR 1: Extracción directa vía Piped / Invidious (0 bloqueo de IP en Render, pista completa)
+async function resolveViaOpenMirrors(videoId) {
+  for (const base of PIPED_INSTANCES) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const res = await fetch(`${base}/streams/${encodeURIComponent(videoId)}`, {
+        signal: ctrl.signal,
+        headers: { 'User-Agent': BROWSER_UA }
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const data = await res.json();
+      const streams = Array.isArray(data.audioStreams) ? data.audioStreams : [];
+      const best =
+        streams.find((s) => s.url && s.mimeType && s.mimeType.includes('mp4')) ||
+        streams.find((s) => s.url && s.url.startsWith('http'));
+      if (best && best.url) {
+        return { type: 'direct', target: videoId, url: best.url, ts: Date.now() };
+      }
+    } catch (_) {}
+  }
+
+  for (const base of INVIDIOUS_INSTANCES) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const res = await fetch(`${base}/api/v1/videos/${encodeURIComponent(videoId)}`, {
+        signal: ctrl.signal,
+        headers: { 'User-Agent': BROWSER_UA }
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const data = await res.json();
+      const formats = Array.isArray(data.adaptiveFormats) ? data.adaptiveFormats : [];
+      const best =
+        formats.find((f) => f.url && f.type && f.type.includes('audio/mp4')) ||
+        formats.find((f) => f.url && f.type && f.type.includes('audio/'));
+      if (best && best.url) {
+        return { type: 'direct', target: videoId, url: best.url, ts: Date.now() };
+      }
+    } catch (_) {}
+  }
+
+  return null;
+}
+
+// MOTOR 2: Respaldo con yt-dlp actualizado + SoundCloud
+async function resolveViaYtDlp(videoId, fallbackTitle = '') {
+  const watchUrl = ['https:/', 'youtube.com', `watch?v=${videoId}`].join('/');
   try {
     const info = await Promise.race([
-      youtubedl(`scsearch1:${query}`, {
+      youtubedl(watchUrl, {
         dumpSingleJson: true,
         noCheckCertificates: true,
         noWarnings: true,
         noPlaylist: true,
-        socketTimeout: 12,
+        socketTimeout: 10,
         retries: 0,
-        format: 'http_mp3_1_0/bestaudio[protocol^=http]/bestaudio'
+        extractorArgs: 'youtube:player_client=ios,android',
+        format: 'bestaudio[ext=m4a][protocol^=http]/bestaudio[protocol^=http]'
       }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 12000))
+      new Promise((_, rej) => setTimeout(() => rej(new Error('YT_TIMEOUT')), 10000))
     ]);
-
-    const item = info && Array.isArray(info.entries) ? info.entries[0] : info;
-    if (item && item.url && item.url.startsWith('http') && !item.url.includes('.m3u8')) {
-      return { type: 'direct', target: item.webpage_url || `scsearch1:${query}`, url: item.url, ts: Date.now() };
-    }
-    if (item && (item.webpage_url || item.url)) {
-      return { type: 'temp_file', target: item.webpage_url || `scsearch1:${query}`, url: null, ts: Date.now() };
+    if (info && info.url && info.url.startsWith('http') && !info.url.includes('.m3u8')) {
+      return { type: 'direct', target: watchUrl, url: info.url, ts: Date.now() };
     }
   } catch (_) {}
-  return { type: 'temp_file', target: `scsearch1:${query}`, url: null, ts: Date.now() };
+
+  const rawTitle = fallbackTitle || titleCache.get(videoId) || '';
+  const cleanQuery = normalizeSearchTitle(rawTitle) || rawTitle.trim();
+  if (cleanQuery) {
+    return { type: 'temp_file', target: `scsearch1:${cleanQuery}`, url: null, ts: Date.now() };
+  }
+  return null;
 }
 
 async function resolveTargetSource(videoId, fallbackTitle = '') {
@@ -74,37 +138,16 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
   }
 
   const task = (async () => {
-    const watchUrl = ['https:/', 'youtube.com', `watch?v=${videoId}`].join('/');
+    const mirrorEntry = await resolveViaOpenMirrors(videoId);
+    if (mirrorEntry) {
+      setBoundedCache(urlCache, videoId, mirrorEntry);
+      return mirrorEntry;
+    }
 
-    // 1. Intento directo en YouTube (pista completa)
-    try {
-      const info = await Promise.race([
-        youtubedl(watchUrl, {
-          dumpSingleJson: true,
-          noCheckCertificates: true,
-          noWarnings: true,
-          noPlaylist: true,
-          socketTimeout: 8,
-          retries: 0,
-          extractorArgs: 'youtube:player_client=android,ios',
-          format: 'bestaudio[ext=m4a][protocol^=http]/bestaudio[protocol^=http]'
-        }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('YT_TIMEOUT')), 8000))
-      ]);
-      if (info && info.url && info.url.startsWith('http') && !info.url.includes('.m3u8')) {
-        const entry = { type: 'direct', target: watchUrl, url: info.url, ts: Date.now() };
-        setBoundedCache(urlCache, videoId, entry);
-        return entry;
-      }
-    } catch (_) {}
-
-    // 2. Respaldo completo en SoundCloud (MP3 progresivo o archivo temporal con ffmpeg)
-    const rawTitle = fallbackTitle || titleCache.get(videoId) || '';
-    const cleanQuery = normalizeSearchTitle(rawTitle) || rawTitle.trim();
-    const scEntry = await resolveSoundCloudDirect(cleanQuery);
-    if (scEntry) {
-      setBoundedCache(urlCache, videoId, scEntry);
-      return scEntry;
+    const ytdlpEntry = await resolveViaYtDlp(videoId, fallbackTitle);
+    if (ytdlpEntry) {
+      setBoundedCache(urlCache, videoId, ytdlpEntry);
+      return ytdlpEntry;
     }
 
     throw new Error('Sin fuente disponible');
@@ -191,7 +234,7 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v3.1 HLS+MP3 activo');
+  res.send('Musicadox Backend v3.2 Multi-Mirror activo');
 });
 
 app.get('/api/search', async (req, res) => {
@@ -236,4 +279,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.1 HLS+MP3 activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.2 Multi-Mirror activo en puerto ${PORT}`));
