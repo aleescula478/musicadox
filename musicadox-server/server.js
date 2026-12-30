@@ -17,6 +17,7 @@ const urlCache = new Map();
 const inFlightResolves = new Map();
 const metaCache = new Map();
 const fileReadyCache = new Map();
+const searchResultCache = new Map();
 
 const BROWSER_UA =
   'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
@@ -60,7 +61,6 @@ function buildSearchQueries(raw) {
   return list;
 }
 
-// MOTOR 1: YouTube Multi-Cliente (tv_embedded / mweb / ios)
 async function resolveFromYouTubeDirect(videoId) {
   const watchUrl = ['https:/', 'youtube.com', `watch?v=${videoId}`].join('/');
   try {
@@ -84,7 +84,6 @@ async function resolveFromYouTubeDirect(videoId) {
   return null;
 }
 
-// MOTOR 2: API Directa de Audius (0.8s, sin RAM extra)
 async function resolveFromAudiusApi(queries, expectedDuration = 0) {
   for (const q of queries) {
     for (const node of AUDIUS_NODES) {
@@ -131,7 +130,6 @@ async function resolveFromAudiusApi(queries, expectedDuration = 0) {
   return null;
 }
 
-// MOTOR 3: SoundCloud con yt-dlp (para covers raros o canciones japonesas que no estén en Audius)
 async function resolveFromSoundCloud(queries) {
   for (const q of queries) {
     try {
@@ -320,24 +318,62 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v5.1 Triple-Engine Blindado activo');
+  res.send('Musicadox Backend v5.2 Search-Unbound activo');
 });
 
 app.get('/api/search', async (req, res) => {
   try {
     const q = (req.query.q || '').trim();
     if (!q) return res.json([]);
-    const result = await ytSearch(q);
-    const videos = (result.videos || []).slice(0, 15).map((v) => {
-      setBoundedCache(metaCache, v.videoId, { title: v.title, duration: v.seconds || 0 });
-      return {
-        id: v.videoId,
-        title: v.title,
-        artist: v.author?.name || 'YouTube',
-        duration: v.seconds || 0,
-        coverUrl: v.thumbnail
-      };
-    });
+
+    const cacheKey = q.toLowerCase();
+    const cached = searchResultCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 900000) {
+      return res.json(cached.videos);
+    }
+
+    let videos = [];
+    try {
+      const result = await ytSearch(q);
+      videos = (result.videos || []).slice(0, 30).map((v) => {
+        setBoundedCache(metaCache, v.videoId, { title: v.title, duration: v.seconds || 0 });
+        return {
+          id: v.videoId,
+          title: v.title,
+          artist: v.author?.name || 'YouTube',
+          duration: v.seconds || 0,
+          coverUrl: v.thumbnail
+        };
+      });
+    } catch (_) {}
+
+    if (videos.length === 0) {
+      const raw = await youtubedl(`ytsearch20:${q}`, {
+        dumpSingleJson: true,
+        flatPlaylist: true,
+        noCheckCertificates: true,
+        noWarnings: true,
+        socketTimeout: 12
+      });
+      const entries = raw && Array.isArray(raw.entries) ? raw.entries : [];
+      videos = entries
+        .filter((e) => e && e.id && e.title)
+        .map((e) => {
+          setBoundedCache(metaCache, e.id, { title: e.title, duration: Number(e.duration) || 0 });
+          return {
+            id: e.id,
+            title: e.title,
+            artist: e.uploader || e.channel || 'YouTube',
+            duration: Number(e.duration) || 0,
+            coverUrl: e.thumbnail || `https://ytimg.com{e.id}/hqdefault.jpg`
+          };
+        });
+    }
+
+    if (videos.length > 0) {
+      setBoundedCache(searchResultCache, cacheKey, { videos, ts: Date.now() }, 150);
+    }
+
     res.json(videos);
   } catch (err) {
     res.status(500).json({ error: 'Error buscando' });
@@ -365,4 +401,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v5.1 Triple-Engine Blindado activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v5.2 Search-Unbound activo en puerto ${PORT}`));
