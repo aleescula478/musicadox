@@ -1,9 +1,7 @@
 FROM node:20-slim
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends python3 python-is-python3 ffmpeg ca-certificates curl && \
-    curl -L "https://github.com" -o /usr/local/bin/yt-dlp && \
-    chmod a+rx /usr/local/bin/yt-dlp && \
+    apt-get install -y --no-install-recommends python3 python-is-python3 ffmpeg ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

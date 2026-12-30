@@ -16,11 +16,20 @@ app.use(cors({ origin: '*', exposedHeaders: ['Content-Length', 'Content-Range', 
 const urlCache = new Map();
 const inFlightResolves = new Map();
 const metaCache = new Map();
+const fileReadyCache = new Map(); // Guarda ruta del MP3 generado por 5 min para reutilizar entre stream y descarga
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-function setBoundedCache(map, key, value, max = 300) {
+// Semáforo estricto (1 conversión ffmpeg a la vez) para nunca saturar los 512MB de RAM de Render
+let activeConversion = Promise.resolve();
+function runExclusiveTask(fn) {
+  const next = activeConversion.then(() => fn(), () => fn());
+  activeConversion = next.catch(() => {});
+  return next;
+}
+
+function setBoundedCache(map, key, value, max = 250) {
   if (map.size >= max) {
     const firstKey = map.keys().next().value;
     map.delete(firstKey);
@@ -101,7 +110,6 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
     const rawTitle = fallbackTitle || savedMeta.title || '';
     const expectedDuration = Number(savedMeta.duration) || 0;
 
-    // 1. Intento rápido en YouTube (3.5s máximo)
     try {
       const info = await Promise.race([
         youtubedl(watchUrl, {
@@ -123,7 +131,6 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
       }
     } catch (_) {}
 
-    // 2. Respaldo rápido en SoundCloud ordenado por duración exacta
     const queries = buildCleanQueries(rawTitle);
     const scEntry = await resolveSoundCloudBestSync(queries, expectedDuration);
     if (scEntry) {
@@ -142,14 +149,32 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
   }
 }
 
-async function streamViaTempFile(req, res, target, id) {
-  const tmpFile = path.join(os.tmpdir(), `mdx_${id}_${Date.now()}.mp3`);
-  try {
+async function ensurePreparedMp3(target, id) {
+  const existing = fileReadyCache.get(id);
+  if (existing && Date.now() - existing.ts < 300000 && fs.existsSync(existing.file)) {
+    return existing.file;
+  }
+
+  return runExclusiveTask(async () => {
+    const doubleCheck = fileReadyCache.get(id);
+    if (doubleCheck && Date.now() - doubleCheck.ts < 300000 && fs.existsSync(doubleCheck.file)) {
+      return doubleCheck.file;
+    }
+
+    // Limpiar archivos viejos para no llenar disco
+    for (const [oldId, info] of fileReadyCache.entries()) {
+      if (Date.now() - info.ts > 300000 || fileReadyCache.size > 8) {
+        try { if (fs.existsSync(info.file)) fs.unlinkSync(info.file); } catch (_) {}
+        fileReadyCache.delete(oldId);
+      }
+    }
+
+    const tmpFile = path.join(os.tmpdir(), `mdx_${id}_${Date.now()}.mp3`);
     await youtubedl(target, {
       output: tmpFile,
       extractAudio: true,
       audioFormat: 'mp3',
-      audioQuality: '0',
+      audioQuality: '2',
       noCheckCertificates: true,
       noWarnings: true,
       noPlaylist: true,
@@ -159,19 +184,43 @@ async function streamViaTempFile(req, res, target, id) {
 
     if (!fs.existsSync(tmpFile)) throw new Error('No se generó archivo');
     const stat = fs.statSync(tmpFile);
-    if (stat.size < 32768) throw new Error('Archivo vacío');
+    if (stat.size < 32768) {
+      try { fs.unlinkSync(tmpFile); } catch (_) {}
+      throw new Error('Archivo vacío');
+    }
+
+    fileReadyCache.set(id, { file: tmpFile, ts: Date.now() });
+    return tmpFile;
+  });
+}
+
+async function streamViaPreparedFile(req, res, target, id) {
+  try {
+    const tmpFile = await ensurePreparedMp3(target, id);
+    const stat = fs.statSync(tmpFile);
+    const total = stat.size;
 
     res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Length', stat.size);
     res.setHeader('Accept-Ranges', 'bytes');
 
+    const range = req.headers.range;
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10) || 0;
+      const end = parts[1] ? Math.min(parseInt(parts[1], 10), total - 1) : total - 1;
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', end - start + 1);
+      const stream = fs.createReadStream(tmpFile, { start, end });
+      req.on('close', () => { try { stream.destroy(); } catch (_) {} });
+      return stream.pipe(res);
+    }
+
+    res.setHeader('Content-Length', total);
     const stream = fs.createReadStream(tmpFile);
-    stream.on('close', () => { try { fs.unlinkSync(tmpFile); } catch (_) {} });
-    stream.on('error', () => { try { fs.unlinkSync(tmpFile); } catch (_) {} });
-    req.on('close', () => { try { stream.destroy(); fs.unlinkSync(tmpFile); } catch (_) {} });
+    req.on('close', () => { try { stream.destroy(); } catch (_) {} });
     stream.pipe(res);
   } catch (err) {
-    try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) {}
     urlCache.delete(id);
     if (!res.headersSent) res.status(404).end();
   }
@@ -209,11 +258,11 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
     if (!res.headersSent) return res.status(404).end();
   }
 
-  await streamViaTempFile(req, res, source.target, id);
+  await streamViaPreparedFile(req, res, source.target, id);
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v3.7 Turbo-Sync activo');
+  res.send('Musicadox Backend v3.8 Anti-OOM Turbo activo');
 });
 
 app.get('/api/search', async (req, res) => {
@@ -258,4 +307,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.7 Turbo-Sync activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.8 Anti-OOM Turbo activo en puerto ${PORT}`));
