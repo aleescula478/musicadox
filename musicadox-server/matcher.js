@@ -18,7 +18,6 @@ function buildSearchQueries(rawTitle, rawArtist = '') {
     queries.push(`${cleanArtist} ${cleanTitle}`);
   }
 
-  // Extraer tokens latinos significativos (mínimo 2 letras) para títulos mixtos japonés/inglés
   const latinTokens = cleanTitle
     .replace(/[^\x20-\x7E]/g, ' ')
     .split(/\s+/)
@@ -37,7 +36,7 @@ function extractRequiredTokens(rawTitle, rawArtist = '') {
   const stopWords = new Set(['the', 'and', 'feat', 'ft', 'with', 'remastered', 'remix', 'youtube', 'topic']);
   return combined
     .split(/\s+/)
-    .filter((t) => t.length >= 2 && !stopWords.has(t));
+    .filter((t) => t.length >= 1 && !stopWords.has(t));
 }
 
 function scoreCandidate(candidate, expectedTitle, expectedArtist, expectedDuration) {
@@ -47,7 +46,6 @@ function scoreCandidate(candidate, expectedTitle, expectedArtist, expectedDurati
   const candFull = `${candTitle} ${candArtist}`.trim();
   if (!candFull) return -1;
 
-  // Rechazar muestras cortas (< 35s) o instrumentales/karaoke si el usuario no pidió karaoke
   const reqNorm = normalizeText(expectedTitle);
   if (!reqNorm.includes('karaoke') && candTitle.includes('karaoke')) return -1;
   if (!reqNorm.includes('instrumental') && !reqNorm.includes('off vocal') && (candTitle.includes('instrumental') || candTitle.includes('off vocal'))) {
@@ -57,7 +55,6 @@ function scoreCandidate(candidate, expectedTitle, expectedArtist, expectedDurati
   const candDur = Number(candidate.duration) || 0;
   if (candDur > 0 && candDur < 35) return -1;
 
-  // Verificar coincidencia real de palabras clave del artista/título
   const tokens = extractRequiredTokens(expectedTitle, expectedArtist);
   let matchedTokens = 0;
   for (const tok of tokens) {
@@ -65,15 +62,14 @@ function scoreCandidate(candidate, expectedTitle, expectedArtist, expectedDurati
   }
 
   if (tokens.length > 0 && matchedTokens === 0) {
-    return -1; // No coincide ni una sola palabra con el artista o título pedido
+    return -1;
   }
 
   let score = matchedTokens * 25;
 
-  // Penalizar o descartar si la duración es muy distinta al original
   if (expectedDuration > 20 && candDur > 20) {
     const diff = Math.abs(candDur - expectedDuration);
-    if (diff > 35) return -1; // Versión recortada o remix muy distinto
+    if (diff > 35) return -1;
     if (diff <= 5) score += 40;
     else if (diff <= 12) score += 20;
     else score -= diff;
