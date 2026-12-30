@@ -153,14 +153,11 @@ class AudioEngine {
       let playableUrl = '';
       let isLocalBlob = false;
 
-      // 1. Si tiene audio descargado en IndexedDB
       if (track.audioBlob instanceof Blob) {
         this.currentObjectUrl = URL.createObjectURL(track.audioBlob);
         playableUrl = this.currentObjectUrl;
         isLocalBlob = true;
-      }
-      // 2. Si es enlace directo a archivo del dispositivo (FileSystemFileHandle)
-      else if (track.fileHandle) {
+      } else if (track.fileHandle) {
         const perm = await track.fileHandle.queryPermission({ mode: 'read' });
         if (perm !== 'granted') {
           const req = await track.fileHandle.requestPermission({ mode: 'read' });
@@ -173,9 +170,7 @@ class AudioEngine {
         this.currentObjectUrl = URL.createObjectURL(file);
         playableUrl = this.currentObjectUrl;
         isLocalBlob = true;
-      }
-      // 3. Si es archivo en sesión o streaming en línea
-      else if (track.streamUrl) {
+      } else if (track.streamUrl) {
         playableUrl = track.streamUrl;
       }
 
@@ -185,12 +180,10 @@ class AudioEngine {
 
       if (token !== this.playToken) return;
 
-      // CORS solo para flujos locales o si no se ha conectado WebAudio aún
       if (isLocalBlob) {
         this.audio.crossOrigin = 'anonymous';
         this._initWebAudio();
       } else {
-        // Evitar silencio por CORS en streams externos si WebAudio no está activo
         if (!this.webAudioConnected) {
           this.audio.removeAttribute('crossOrigin');
         }
@@ -203,6 +196,7 @@ class AudioEngine {
         await this.audioCtx.resume().catch(() => {});
       }
 
+      this._updateMediaSession(track);
       await this.audio.play();
       if (token !== this.playToken) return;
 
@@ -315,7 +309,6 @@ class AudioEngine {
     bus.emit('TOAST', `"${track.title}" sonará a continuación`);
   }
 
-  // --- TEMPORIZADOR DE APAGADO ---
   startSleepTimer(minutes) {
     this.cancelSleepTimer();
     const mins = Math.max(1, Math.min(999, Math.floor(Number(minutes))));
@@ -370,11 +363,17 @@ class AudioEngine {
 
     this.audio.addEventListener('pause', () => {
       state.isPlaying = false;
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'paused';
+      }
       bus.emit('PLAY_STATE_CHANGED', false);
     });
 
     this.audio.addEventListener('play', () => {
       state.isPlaying = true;
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'playing';
+      }
       bus.emit('PLAY_STATE_CHANGED', true);
     });
   }
@@ -393,17 +392,19 @@ class AudioEngine {
 
   _updateMediaSession(track) {
     if (!('mediaSession' in navigator) || !track) return;
+    const fallbackIcon = new URL('./icons/icon-512.png', window.location.href).href;
     const rawCover = track.coverUrl || '';
-    const artworkUrl = (rawCover.startsWith('http') || rawCover.startsWith('blob:')) ? rawCover : './icons/icon-512.png';
+    const artworkList = [{ src: fallbackIcon, sizes: '512x512', type: 'image/png' }];
+    if (rawCover.startsWith('http') || rawCover.startsWith('blob:')) {
+      artworkList.unshift({ src: rawCover, sizes: '512x512', type: 'image/png' });
+    }
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title || 'Musicadox',
       artist: track.artist || 'Artista desconocido',
       album: 'Musicadox',
-      artwork: [
-        { src: artworkUrl, sizes: '256x256', type: 'image/png' },
-        { src: artworkUrl, sizes: '512x512', type: 'image/png' }
-      ]
+      artwork: artworkList
     });
+    navigator.mediaSession.playbackState = this.audio.paused ? 'paused' : 'playing';
     this._updatePositionState();
   }
 
