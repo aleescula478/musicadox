@@ -16,12 +16,11 @@ app.use(cors({ origin: '*', exposedHeaders: ['Content-Length', 'Content-Range', 
 const urlCache = new Map();
 const inFlightResolves = new Map();
 const metaCache = new Map();
-const fileReadyCache = new Map(); // Guarda ruta del MP3 generado por 5 min para reutilizar entre stream y descarga
+const fileReadyCache = new Map();
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-// Semáforo estricto (1 conversión ffmpeg a la vez) para nunca saturar los 512MB de RAM de Render
 let activeConversion = Promise.resolve();
 function runExclusiveTask(fn) {
   const next = activeConversion.then(() => fn(), () => fn());
@@ -65,7 +64,8 @@ async function resolveSoundCloudBestSync(queries, expectedDuration) {
           noCheckCertificates: true,
           noWarnings: true,
           socketTimeout: 8,
-          retries: 0
+          retries: 0,
+          format: 'http_mp3_1_0/bestaudio[protocol^=http]/bestaudio'
         }),
         new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 8000))
       ]);
@@ -161,7 +161,6 @@ async function ensurePreparedMp3(target, id) {
       return doubleCheck.file;
     }
 
-    // Limpiar archivos viejos para no llenar disco
     for (const [oldId, info] of fileReadyCache.entries()) {
       if (Date.now() - info.ts > 300000 || fileReadyCache.size > 8) {
         try { if (fs.existsSync(info.file)) fs.unlinkSync(info.file); } catch (_) {}
@@ -262,7 +261,7 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v3.8 Anti-OOM Turbo activo');
+  res.send('Musicadox Backend v3.9 Anti-OOM + Direct-MP3 activo');
 });
 
 app.get('/api/search', async (req, res) => {
@@ -307,4 +306,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.8 Anti-OOM Turbo activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.9 Anti-OOM + Direct-MP3 activo en puerto ${PORT}`));

@@ -50,3 +50,17 @@ if (document.readyState === 'loading') {
 } else {
   bootstrap();
 }
+// Evitar que el botón "Atrás" de Android cierre la app y cancele descargas activas
+window.history.pushState({ musicadox: true }, '');
+window.addEventListener('popstate', () => {
+  window.history.pushState({ musicadox: true }, '');
+  const nowPlaying = document.getElementById('nowPlayingView');
+  if (nowPlaying && nowPlaying.classList.contains('active')) {
+    nowPlaying.classList.remove('active');
+    return;
+  }
+  const homeNav = document.querySelector('.nav-item[data-view="homeView"]');
+  if (homeNav && !homeNav.classList.contains('active')) {
+    homeNav.click();
+  }
+});
