@@ -195,6 +195,12 @@
   font-size: 0.95rem;
 }
 
+.search-input-box input::-webkit-search-cancel-button,
+.search-input-box input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .clear-input-btn {
   background: rgba(255, 255, 255, 0.12);
   border: none;

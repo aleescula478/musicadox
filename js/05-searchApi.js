@@ -12,72 +12,75 @@ const AUDIUS_NODES = [
 
 class SearchApiService {
   constructor() {
+    this.debounceTimer = null;
     this.activeRequestId = 0;
     this.searchCache = new Map();
   }
 
-  async search(query) {
-    const clean = (query || '').trim();
-    const reqId = ++this.activeRequestId;
+  searchWithDebounce(query, callback) {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+    }
 
+    const clean = (query || '').trim();
     if (!clean) {
-      state.isSearching = false;
-      state.searchResults = [];
-      bus.emit('SEARCH_STATE_CHANGED', false);
-      bus.emit('SEARCH_RESULTS_UPDATED');
-      return [];
+      this.activeRequestId++;
+      if (typeof callback === 'function') {
+        callback({ status: 'empty', results: [], query: '' });
+      }
+      return;
     }
 
     const cacheKey = clean.toLowerCase();
     if (this.searchCache.has(cacheKey)) {
       const cached = this.searchCache.get(cacheKey);
-      state.isSearching = false;
-      state.searchResults = cached;
-      bus.emit('SEARCH_STATE_CHANGED', false);
-      bus.emit('SEARCH_RESULTS_UPDATED');
-      return cached;
+      if (typeof callback === 'function') {
+        callback({ status: 'success', results: cached, query: clean });
+      }
+      return;
     }
 
-    state.isSearching = true;
-    bus.emit('SEARCH_STATE_CHANGED', true);
+    if (typeof callback === 'function') {
+      callback({ status: 'loading', results: [], query: clean });
+    }
+
+    this.debounceTimer = setTimeout(() => {
+      this._executeSearch(clean, callback);
+    }, 350);
+  }
+
+  async _executeSearch(clean, callback) {
+    const reqId = ++this.activeRequestId;
+    const cacheKey = clean.toLowerCase();
 
     try {
-      // Ejecutar backend principal (YouTube) y respaldo (Audius) sin bloquearse entre sí
       const backendPromise = this._searchBackend(clean);
       const audiusPromise = this._searchAudius(clean);
 
       const backendTracks = await backendPromise;
-      if (reqId !== this.activeRequestId) return [];
+      if (reqId !== this.activeRequestId) return;
 
       if (backendTracks.length > 0) {
         this.searchCache.set(cacheKey, backendTracks);
-        state.searchResults = backendTracks;
-        state.isSearching = false;
-        bus.emit('SEARCH_STATE_CHANGED', false);
-        bus.emit('SEARCH_RESULTS_UPDATED');
-        return backendTracks;
+        if (typeof callback === 'function') {
+          callback({ status: 'success', results: backendTracks, query: clean });
+        }
+        return;
       }
 
-      // Solo si el backend no devolvió nada, usar Audius
       const audiusTracks = await audiusPromise;
-      if (reqId !== this.activeRequestId) return [];
+      if (reqId !== this.activeRequestId) return;
 
       if (audiusTracks.length > 0) {
         this.searchCache.set(cacheKey, audiusTracks);
       }
-      state.searchResults = audiusTracks;
-      return audiusTracks;
-    } catch (err) {
-      console.warn('[SearchApi] Error en búsqueda:', err);
-      if (reqId === this.activeRequestId) {
-        state.searchResults = [];
+      if (typeof callback === 'function') {
+        callback({ status: 'success', results: audiusTracks, query: clean });
       }
-      return [];
-    } finally {
-      if (reqId === this.activeRequestId) {
-        state.isSearching = false;
-        bus.emit('SEARCH_STATE_CHANGED', false);
-        bus.emit('SEARCH_RESULTS_UPDATED');
+    } catch (err) {
+      if (reqId !== this.activeRequestId) return;
+      if (typeof callback === 'function') {
+        callback({ status: 'error', message: 'Error de conexión al buscar', results: [], query: clean });
       }
     }
   }
@@ -107,6 +110,7 @@ class SearchApiService {
           duration: Number(item.duration) || 0,
           coverUrl: item.coverUrl || DEFAULT_COVER,
           streamUrl: `${base}/api/stream?id=${encodeURIComponent(id)}&title=${encodeURIComponent(title)}`,
+          isFullTrack: true,
           sourceType: 'youtube'
         };
       });
@@ -142,6 +146,7 @@ class SearchApiService {
               duration: Number(item.duration) || 0,
               coverUrl: cover,
               streamUrl: `${node}/v1/tracks/${item.id}/stream?app_name=Musicadox`,
+              isFullTrack: true,
               sourceType: 'audius'
             };
           });
