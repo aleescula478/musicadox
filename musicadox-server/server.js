@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { buildSearchQueries, pickBestVerifiedMatch } = require('./matcher');
+const { resolveViaInnerTube } = require('./innertube');
 
 const app = express();
 app.use((req, res, next) => {
@@ -44,7 +45,7 @@ function setBoundedCache(map, key, value, max = 300) {
   map.set(key, value);
 }
 
-// MOTOR 1: YouTube directo (pista 100% original)
+// MOTOR 1: YouTube directo con yt-dlp
 async function resolveFromYouTubeDirect(videoId) {
   const watchUrl = ['https:/', 'youtube.com', `watch?v=${videoId}`].join('/');
   try {
@@ -62,7 +63,7 @@ async function resolveFromYouTubeDirect(videoId) {
       new Promise((_, rej) => setTimeout(() => rej(new Error('YT_TIMEOUT')), 5000))
     ]);
     if (info && info.url && info.url.startsWith('http') && !info.url.includes('.m3u8')) {
-      return { type: 'direct', target: watchUrl, url: info.url, ts: Date.now() };
+      return { type: 'direct', target: watchUrl, url: info.url, ua: BROWSER_UA, ts: Date.now() };
     }
   } catch (_) {}
   return null;
@@ -99,16 +100,16 @@ async function resolveFromSoundCloudVerified(queries, expectedTitle, expectedArt
       if (best) {
         const targetUrl = best.webpage_url || best.url;
         if (best.url && best.url.startsWith('http') && !best.url.includes('.m3u8')) {
-          return { type: 'direct', target: targetUrl, url: best.url, ts: Date.now() };
+          return { type: 'direct', target: targetUrl, url: best.url, ua: BROWSER_UA, ts: Date.now() };
         }
-        return { type: 'temp_file', target: targetUrl, url: null, ts: Date.now() };
+        return { type: 'temp_file', target: targetUrl, url: null, ua: BROWSER_UA, ts: Date.now() };
       }
     } catch (_) {}
   }
   return null;
 }
 
-// MOTOR 3: Audius con verificación estricta (nunca devuelve canción de otro artista al azar)
+// MOTOR 3: Audius con verificación estricta
 async function resolveFromAudiusVerified(queries, expectedTitle, expectedArtist, expectedDuration) {
   for (const q of queries) {
     for (const node of AUDIUS_NODES) {
@@ -139,6 +140,7 @@ async function resolveFromAudiusVerified(queries, expectedTitle, expectedArtist,
             type: 'direct',
             target: `audius_${best.id}`,
             url: `${node}/v1/tracks/${best.id}/stream?app_name=Musicadox`,
+            ua: BROWSER_UA,
             ts: Date.now()
           };
         }
@@ -165,6 +167,14 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
     const expectedDuration = Number(saved.duration) || 0;
     const queries = buildSearchQueries(expectedTitle, expectedArtist);
 
+    // 0. InnerTube API directo (IOS / ANDROID_VR - audio 100% original en 0.6s)
+    const it = await resolveViaInnerTube(videoId);
+    if (it && it.url) {
+      const entry = { type: 'direct', target: videoId, url: it.url, ua: it.userAgent || BROWSER_UA, ts: Date.now() };
+      setBoundedCache(urlCache, videoId, entry);
+      return entry;
+    }
+
     // 1. YouTube directo
     const yt = await resolveFromYouTubeDirect(videoId);
     if (yt) {
@@ -172,14 +182,14 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
       return yt;
     }
 
-    // 2. SoundCloud verificado (tiene mucho más catálogo de Ado, covers y Vocaloid que Audius)
+    // 2. SoundCloud verificado
     const sc = await resolveFromSoundCloudVerified(queries, expectedTitle, expectedArtist, expectedDuration);
     if (sc) {
       setBoundedCache(urlCache, videoId, sc);
       return sc;
     }
 
-    // 3. Audius verificado (solo si el título y artista coinciden de verdad)
+    // 3. Audius verificado
     const audius = await resolveFromAudiusVerified(queries, expectedTitle, expectedArtist, expectedDuration);
     if (audius) {
       setBoundedCache(urlCache, videoId, audius);
@@ -279,7 +289,7 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 
   if (source.type === 'direct' && source.url) {
     try {
-      const headers = { 'User-Agent': BROWSER_UA };
+      const headers = { 'User-Agent': source.ua || BROWSER_UA };
       if (!isDownload && req.headers.range) headers.Range = req.headers.range;
 
       const upstream = await fetch(source.url, { headers, redirect: 'follow' });
@@ -312,7 +322,7 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v5.3 Exact-Matcher activo');
+  res.send('Musicadox Backend v6.0 InnerTube-First activo');
 });
 
 app.get('/api/search', async (req, res) => {
@@ -397,4 +407,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v5.3 Exact-Matcher activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v6.0 InnerTube-First activo en puerto ${PORT}`));
