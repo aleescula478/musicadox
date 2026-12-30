@@ -7,26 +7,23 @@ const getBackendUrl = () =>
 const AUDIUS_NODES = [
   ['https:/', 'api.audius.co'].join('/'),
   ['https:/', 'discoveryprovider.audius.co'].join('/'),
-  ['https:/', 'discoveryprovider2.audius.co'].join('/'),
-  ['https:/', 'discoveryprovider3.audius.co'].join('/')
+  ['https:/', 'discoveryprovider2.audius.co'].join('/')
 ];
-
-function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(id));
-}
 
 class SearchApiService {
   constructor() {
-    this.activeController = null;
+    this.activeRequestId = 0;
     this.searchCache = new Map();
   }
 
   async search(query) {
     const clean = (query || '').trim();
+    const reqId = ++this.activeRequestId;
+
     if (!clean) {
+      state.isSearching = false;
       state.searchResults = [];
+      bus.emit('SEARCH_STATE_CHANGED', false);
       bus.emit('SEARCH_RESULTS_UPDATED');
       return [];
     }
@@ -34,56 +31,50 @@ class SearchApiService {
     const cacheKey = clean.toLowerCase();
     if (this.searchCache.has(cacheKey)) {
       const cached = this.searchCache.get(cacheKey);
+      state.isSearching = false;
       state.searchResults = cached;
+      bus.emit('SEARCH_STATE_CHANGED', false);
       bus.emit('SEARCH_RESULTS_UPDATED');
       return cached;
     }
-
-    if (this.activeController) {
-      this.activeController.abort();
-    }
-    this.activeController = new AbortController();
-    const signal = this.activeController.signal;
 
     state.isSearching = true;
     bus.emit('SEARCH_STATE_CHANGED', true);
 
     try {
-      const [localResult, audiusResult] = await Promise.allSettled([
-        this._searchBackend(clean, signal),
-        this._searchAudius(clean, signal)
-      ]);
+      // Ejecutar backend principal (YouTube) y respaldo (Audius) sin bloquearse entre sí
+      const backendPromise = this._searchBackend(clean);
+      const audiusPromise = this._searchAudius(clean);
 
-      if (signal.aborted) return [];
+      const backendTracks = await backendPromise;
+      if (reqId !== this.activeRequestId) return [];
 
-      const localTracks = localResult.status === 'fulfilled' ? localResult.value : [];
-      const audiusTracks = audiusResult.status === 'fulfilled' ? audiusResult.value : [];
-
-      const sourceList = localTracks.length > 0 ? localTracks : audiusTracks;
-
-      const merged = [];
-      const seenKeys = new Set();
-
-      for (const item of sourceList) {
-        const key = `${item.title.toLowerCase().trim()}__${item.artist.toLowerCase().trim()}`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          merged.push(item);
-        }
+      if (backendTracks.length > 0) {
+        this.searchCache.set(cacheKey, backendTracks);
+        state.searchResults = backendTracks;
+        state.isSearching = false;
+        bus.emit('SEARCH_STATE_CHANGED', false);
+        bus.emit('SEARCH_RESULTS_UPDATED');
+        return backendTracks;
       }
 
-      if (merged.length > 0) {
-        this.searchCache.set(cacheKey, merged);
+      // Solo si el backend no devolvió nada, usar Audius
+      const audiusTracks = await audiusPromise;
+      if (reqId !== this.activeRequestId) return [];
+
+      if (audiusTracks.length > 0) {
+        this.searchCache.set(cacheKey, audiusTracks);
       }
-      state.searchResults = merged;
-      return merged;
+      state.searchResults = audiusTracks;
+      return audiusTracks;
     } catch (err) {
-      if (err.name !== 'AbortError') {
-        console.warn('[SearchApi] Error en búsqueda:', err);
+      console.warn('[SearchApi] Error en búsqueda:', err);
+      if (reqId === this.activeRequestId) {
+        state.searchResults = [];
       }
       return [];
     } finally {
-      if (!signal.aborted) {
+      if (reqId === this.activeRequestId) {
         state.isSearching = false;
         bus.emit('SEARCH_STATE_CHANGED', false);
         bus.emit('SEARCH_RESULTS_UPDATED');
@@ -91,15 +82,12 @@ class SearchApiService {
     }
   }
 
-  async _searchBackend(query, parentSignal) {
+  async _searchBackend(query) {
     const base = getBackendUrl();
     if (!base) return [];
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
-    if (parentSignal) {
-      parentSignal.addEventListener('abort', () => controller.abort(), { once: true });
-    }
+    const timer = setTimeout(() => controller.abort(), 20000);
 
     try {
       const res = await fetch(`${base}/api/search?q=${encodeURIComponent(query)}`, {
@@ -129,12 +117,14 @@ class SearchApiService {
     }
   }
 
-  async _searchAudius(query, parentSignal) {
+  async _searchAudius(query) {
     for (const node of AUDIUS_NODES) {
-      if (parentSignal && parentSignal.aborted) return [];
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
       try {
         const url = `${node}/v1/tracks/search?query=${encodeURIComponent(query)}&limit=15&app_name=Musicadox`;
-        const res = await fetchWithTimeout(url, { signal: parentSignal }, 8000);
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timer);
         if (!res.ok) continue;
 
         const json = await res.json();
@@ -156,7 +146,7 @@ class SearchApiService {
             };
           });
       } catch (_) {
-        continue;
+        clearTimeout(timer);
       }
     }
     return [];
