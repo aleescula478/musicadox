@@ -46,8 +46,8 @@ function buildCleanQueries(raw) {
   return queries;
 }
 
-// Busca en SoundCloud filtrando por DURACIÓN EXACTA (±5s) para que la letra sincronizada nunca se desfase
-async function resolveSoundCloudExactSync(queries, expectedDuration) {
+// Busca en SoundCloud y ordena por cercanía de duración (nunca rechaza canciones como Usseewa)
+async function resolveSoundCloudBestSync(queries, expectedDuration) {
   for (const q of queries) {
     try {
       const info = await Promise.race([
@@ -56,33 +56,31 @@ async function resolveSoundCloudExactSync(queries, expectedDuration) {
           flatPlaylist: false,
           noCheckCertificates: true,
           noWarnings: true,
-          socketTimeout: 10,
-          retries: 0
+          socketTimeout: 18,
+          retries: 1
         }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 10000))
+        new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 18000))
       ]);
 
-      const entries = info && Array.isArray(info.entries) ? info.entries : info ? [info] : [];
+      const entries = (info && Array.isArray(info.entries) ? info.entries : info ? [info] : []).filter(
+        (e) => e && (e.webpage_url || e.url) && (e.duration || 0) >= 25
+      );
       if (!entries.length) continue;
 
-      // Priorizar la pista cuya duración coincida exactamente con la original (±5 segundos)
-      let bestMatch = null;
       if (expectedDuration > 15) {
-        bestMatch = entries.find(
-          (e) => e && e.duration && Math.abs(Number(e.duration) - expectedDuration) <= 5
+        entries.sort(
+          (a, b) =>
+            Math.abs((Number(a.duration) || 0) - expectedDuration) -
+            Math.abs((Number(b.duration) || 0) - expectedDuration)
         );
       }
-      if (!bestMatch) {
-        bestMatch = entries.find((e) => e && (e.webpage_url || e.url) && (e.duration || 0) >= 30);
-      }
 
-      if (bestMatch) {
-        const targetUrl = bestMatch.webpage_url || bestMatch.url;
-        if (bestMatch.url && bestMatch.url.startsWith('http') && !bestMatch.url.includes('.m3u8')) {
-          return { type: 'direct', target: targetUrl, url: bestMatch.url, ts: Date.now() };
-        }
-        return { type: 'temp_file', target: targetUrl, url: null, ts: Date.now() };
+      const bestMatch = entries[0];
+      const targetUrl = bestMatch.webpage_url || bestMatch.url;
+      if (bestMatch.url && bestMatch.url.startsWith('http') && !bestMatch.url.includes('.m3u8')) {
+        return { type: 'direct', target: targetUrl, url: bestMatch.url, ts: Date.now() };
       }
+      return { type: 'temp_file', target: targetUrl, url: null, ts: Date.now() };
     } catch (_) {}
   }
   return null;
@@ -104,8 +102,8 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
     const rawTitle = fallbackTitle || savedMeta.title || '';
     const expectedDuration = Number(savedMeta.duration) || 0;
 
-    // 1. Intento directo en YouTube sin cuenta (clientes alternativos que no piden login)
-    for (const client of ['tv_embedded', 'web_creator', 'ios']) {
+    // 1. Intento en YouTube
+    for (const client of ['tv_embedded', 'ios']) {
       try {
         const info = await Promise.race([
           youtubedl(watchUrl, {
@@ -128,9 +126,9 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
       } catch (_) {}
     }
 
-    // 2. Respaldo en SoundCloud con filtro de duración exacta (±5s) para mantener sincronía con la letra
+    // 2. Respaldo en SoundCloud ordenado por duración exacta
     const queries = buildCleanQueries(rawTitle);
-    const scEntry = await resolveSoundCloudExactSync(queries, expectedDuration);
+    const scEntry = await resolveSoundCloudBestSync(queries, expectedDuration);
     if (scEntry) {
       setBoundedCache(urlCache, videoId, scEntry);
       return scEntry;
@@ -158,7 +156,7 @@ async function streamViaTempFile(req, res, target, id) {
       noCheckCertificates: true,
       noWarnings: true,
       noPlaylist: true,
-      socketTimeout: 25,
+      socketTimeout: 30,
       retries: 1
     });
 
@@ -218,7 +216,7 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v3.5 Sync-Auto sin cuenta activo');
+  res.send('Musicadox Backend v3.6 Best-Sync activo');
 });
 
 app.get('/api/search', async (req, res) => {
@@ -263,4 +261,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.5 Sync-Auto sin cuenta activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.6 Best-Sync activo en puerto ${PORT}`));

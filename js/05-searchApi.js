@@ -195,3 +195,6 @@ class SearchApiService {
 }
 
 export const searchApi = new SearchApiService();
+if (getBackendUrl()) {
+  fetch(getBackendUrl(), { mode: 'no-cors' }).catch(() => {});
+}
