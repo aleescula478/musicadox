@@ -1,4 +1,4 @@
-const CACHE_NAME = 'musicadox-v1.1.1';
+const CACHE_NAME = 'musicadox-v1.1.5';
 const STATIC_ASSETS = [
   './',
   './index.html',
