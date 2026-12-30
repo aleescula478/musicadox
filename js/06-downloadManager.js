@@ -7,6 +7,7 @@ class DownloadManager {
     this.activeSet = new Set();
     this.queue = [];
     this.isProcessingQueue = false;
+    this.wakeLock = null;
   }
 
   isDownloading(trackId) {
@@ -15,6 +16,23 @@ class DownloadManager {
 
   isAlreadySaved(trackId) {
     return state.tracks.some((t) => t.id === trackId && t.audioBlob instanceof Blob);
+  }
+
+  async _acquireWakeLock() {
+    try {
+      if ('wakeLock' in navigator && !this.wakeLock) {
+        this.wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (_) {}
+  }
+
+  async _releaseWakeLock() {
+    try {
+      if (this.wakeLock) {
+        await this.wakeLock.release();
+        this.wakeLock = null;
+      }
+    } catch (_) {}
   }
 
   async downloadToApp(track) {
@@ -34,7 +52,7 @@ class DownloadManager {
     }
 
     this.activeSet.add(track.id);
-    state.activeDownloads.set(track.id, { track, progress: 0 });
+    state.activeDownloads.set(track.id, { track, progress: 1 });
     this.queue.push(track);
 
     bus.emit('DOWNLOADS_UPDATED');
@@ -46,24 +64,26 @@ class DownloadManager {
   async _processNextInQueue() {
     if (this.isProcessingQueue || this.queue.length === 0) return;
     this.isProcessingQueue = true;
+    await this._acquireWakeLock();
 
     const track = this.queue.shift();
 
     try {
       let audioBlob = null;
-      // Hasta 2 intentos automáticos por canción para evitar fallos por micro-cortes
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
           audioBlob = await this._fetchAudioBlobWithProgress(track);
-          if (audioBlob && audioBlob.size >= 10240) break;
+          if (audioBlob && audioBlob.size >= 32768) break;
         } catch (err) {
           if (attempt === 2) throw err;
-          await new Promise((r) => setTimeout(r, 1200));
+          state.activeDownloads.set(track.id, { track, progress: 5 });
+          bus.emit('DOWNLOAD_PROGRESS', { trackId: track.id, progress: 5 });
+          await new Promise((r) => setTimeout(r, 1500));
         }
       }
 
-      if (!audioBlob || audioBlob.size < 10240) {
-        throw new Error('Archivo incompleto');
+      if (!audioBlob || audioBlob.size < 32768) {
+        throw new Error('Archivo vacío o incompleto');
       }
 
       let coverBlob = null;
@@ -107,45 +127,58 @@ class DownloadManager {
       bus.emit('TOAST', `✅ "${track.title}" lista sin internet`);
     } catch (err) {
       console.error('[DownloadManager] Fallo:', err);
-      bus.emit('TOAST', `❌ No se pudo descargar "${track.title}"`);
+      bus.emit('TOAST', `❌ No disponible en servidor: "${track.title}"`);
     } finally {
       this.activeSet.delete(track.id);
       state.activeDownloads.delete(track.id);
       bus.emit('DOWNLOADS_UPDATED');
       this.isProcessingQueue = false;
+      if (this.queue.length === 0) {
+        await this._releaseWakeLock();
+      }
       this._processNextInQueue();
     }
   }
 
   async _fetchAudioBlobWithProgress(track) {
     const dlUrl = track.streamUrl.replace('/api/stream?', '/api/download?');
-    const response = await fetch(dlUrl);
-    if (!response.ok) throw new Error('Error de servidor');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
 
-    const contentLength = Number(response.headers.get('content-length')) || 0;
-    const reader = response.body ? response.body.getReader() : null;
+    try {
+      const response = await fetch(dlUrl, { signal: controller.signal });
+      if (!response.ok) throw new Error('Error de servidor');
 
-    if (!reader) return await response.blob();
+      const contentLength = Number(response.headers.get('content-length')) || 0;
+      const reader = response.body ? response.body.getReader() : null;
 
-    const chunks = [];
-    let received = 0;
+      if (!reader) {
+        const b = await response.blob();
+        return b;
+      }
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      received += value.length;
+      const chunks = [];
+      let received = 0;
 
-      const progress =
-        contentLength > 0
-          ? Math.min(99, Math.round((received / contentLength) * 100))
-          : Math.min(95, Math.round(received / 45000));
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
 
-      state.activeDownloads.set(track.id, { track, progress });
-      bus.emit('DOWNLOAD_PROGRESS', { trackId: track.id, progress });
+        const progress =
+          contentLength > 0
+            ? Math.min(99, Math.round((received / contentLength) * 100))
+            : Math.min(95, Math.max(5, Math.round(received / 45000)));
+
+        state.activeDownloads.set(track.id, { track, progress });
+        bus.emit('DOWNLOAD_PROGRESS', { trackId: track.id, progress });
+      }
+
+      return new Blob(chunks, { type: 'audio/mpeg' });
+    } finally {
+      clearTimeout(timer);
     }
-
-    return new Blob(chunks, { type: 'audio/mpeg' });
   }
 
   async exportToDevice(track) {
