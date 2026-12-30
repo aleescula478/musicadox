@@ -59,11 +59,12 @@ class SearchApiService {
       const localTracks = localResult.status === 'fulfilled' ? localResult.value : [];
       const audiusTracks = audiusResult.status === 'fulfilled' ? audiusResult.value : [];
 
+      const sourceList = localTracks.length > 0 ? localTracks : audiusTracks;
+
       const merged = [];
       const seenKeys = new Set();
 
-      // Priorizar siempre el catálogo completo de YouTube/Backend primero
-      for (const item of [...localTracks, ...audiusTracks]) {
+      for (const item of sourceList) {
         const key = `${item.title.toLowerCase().trim()}__${item.artist.toLowerCase().trim()}`;
         if (!seenKeys.has(key)) {
           seenKeys.add(key);

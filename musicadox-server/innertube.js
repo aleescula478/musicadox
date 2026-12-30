@@ -1,44 +1,38 @@
 const INNERTUBE_CLIENTS = [
   {
-    name: 'IOS',
+    name: 'TVHTML5_EMBEDDED',
     url: ['https:/', 'youtube.com', 'youtubei', 'v1', 'player?prettyPrint=false'].join('/'),
     headers: {
       'Content-Type': 'application/json',
-      'User-Agent': 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
-      'X-YouTube-Client-Name': '5',
-      'X-YouTube-Client-Version': '19.29.1'
+      'User-Agent': 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.0 TV Safari/537.36',
+      'X-YouTube-Client-Name': '85',
+      'X-YouTube-Client-Version': '2.0'
     },
     context: {
       client: {
-        clientName: 'IOS',
-        clientVersion: '19.29.1',
-        deviceMake: 'Apple',
-        deviceModel: 'iPhone16,2',
-        osName: 'iPhone',
-        osVersion: '17.5.1',
+        clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+        clientVersion: '2.0',
         hl: 'es',
         gl: 'MX'
+      },
+      thirdParty: {
+        embedUrl: ['https:/', 'youtube.com'].join('/')
       }
     }
   },
   {
-    name: 'ANDROID_VR',
+    name: 'WEB_CREATOR',
     url: ['https:/', 'youtube.com', 'youtubei', 'v1', 'player?prettyPrint=false'].join('/'),
     headers: {
       'Content-Type': 'application/json',
-      'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; Quest 3 Build/SQ3A.220605.009.A1) gzip',
-      'X-YouTube-Client-Name': '28',
-      'X-YouTube-Client-Version': '1.56.21'
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      'X-YouTube-Client-Name': '62',
+      'X-YouTube-Client-Version': '1.20240724.00.00'
     },
     context: {
       client: {
-        clientName: 'ANDROID_VR',
-        clientVersion: '1.56.21',
-        deviceMake: 'Oculus',
-        deviceModel: 'Quest 3',
-        androidSdkVersion: 32,
-        osName: 'Android',
-        osVersion: '12L',
+        clientName: 'WEB_CREATOR',
+        clientVersion: '1.20240724.00.00',
         hl: 'es',
         gl: 'MX'
       }
@@ -59,6 +53,11 @@ async function resolveViaInnerTube(videoId) {
         body: JSON.stringify({
           context: cfg.context,
           videoId,
+          playbackContext: {
+            contentPlaybackContext: {
+              signatureTimestamp: 19950
+            }
+          },
           contentCheckOk: true,
           racyCheckOk: true
         })
@@ -76,7 +75,6 @@ async function resolveViaInnerTube(videoId) {
         .filter((f) => f && f.url && f.mimeType && f.mimeType.startsWith('audio/'))
         .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
 
-      // Priorizar audio/mp4 (M4A) por compatibilidad universal con Android e iOS
       const best =
         audioFormats.find((f) => f.mimeType.includes('audio/mp4')) ||
         audioFormats[0];
