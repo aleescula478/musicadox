@@ -54,39 +54,30 @@ function buildCleanQueries(raw) {
   return queries;
 }
 
-async function resolveSoundCloudBestSync(queries, expectedDuration) {
+async function resolveSoundCloudFast(queries) {
   for (const q of queries) {
     try {
       const info = await Promise.race([
-        youtubedl(`scsearch2:${q}`, {
+        youtubedl(`scsearch1:${q}`, {
           dumpSingleJson: true,
-          flatPlaylist: true,
           noCheckCertificates: true,
           noWarnings: true,
-          socketTimeout: 8,
+          noPlaylist: true,
+          socketTimeout: 10,
           retries: 0,
           format: 'http_mp3_1_0/bestaudio[protocol^=http]/bestaudio'
         }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 8000))
+        new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 10000))
       ]);
 
-      const entries = (info && Array.isArray(info.entries) ? info.entries : info ? [info] : []).filter(
-        (e) => e && (e.webpage_url || e.url) && (e.duration || 0) >= 25
-      );
-      if (!entries.length) continue;
+      const item = info && Array.isArray(info.entries) ? info.entries[0] : info;
+      if (!item) continue;
 
-      if (expectedDuration > 15) {
-        entries.sort(
-          (a, b) =>
-            Math.abs((Number(a.duration) || 0) - expectedDuration) -
-            Math.abs((Number(b.duration) || 0) - expectedDuration)
-        );
-      }
+      const targetUrl = item.webpage_url || item.url;
+      if (!targetUrl) continue;
 
-      const bestMatch = entries[0];
-      const targetUrl = bestMatch.webpage_url || bestMatch.url;
-      if (bestMatch.url && bestMatch.url.startsWith('http') && !bestMatch.url.includes('.m3u8')) {
-        return { type: 'direct', target: targetUrl, url: bestMatch.url, ts: Date.now() };
+      if (item.url && item.url.startsWith('http') && !item.url.includes('.m3u8')) {
+        return { type: 'direct', target: targetUrl, url: item.url, ts: Date.now() };
       }
       return { type: 'temp_file', target: targetUrl, url: null, ts: Date.now() };
     } catch (_) {}
@@ -108,7 +99,6 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
     const watchUrl = ['https:/', 'youtube.com', `watch?v=${videoId}`].join('/');
     const savedMeta = metaCache.get(videoId) || {};
     const rawTitle = fallbackTitle || savedMeta.title || '';
-    const expectedDuration = Number(savedMeta.duration) || 0;
 
     try {
       const info = await Promise.race([
@@ -132,7 +122,7 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
     } catch (_) {}
 
     const queries = buildCleanQueries(rawTitle);
-    const scEntry = await resolveSoundCloudBestSync(queries, expectedDuration);
+    const scEntry = await resolveSoundCloudFast(queries);
     if (scEntry) {
       setBoundedCache(urlCache, videoId, scEntry);
       return scEntry;
@@ -261,7 +251,7 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v3.9 Anti-OOM + Direct-MP3 activo');
+  res.send('Musicadox Backend v4.0 Verificado activo');
 });
 
 app.get('/api/search', async (req, res) => {
@@ -306,4 +296,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.9 Anti-OOM + Direct-MP3 activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v4.0 Verificado activo en puerto ${PORT}`));
