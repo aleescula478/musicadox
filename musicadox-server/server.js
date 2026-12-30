@@ -15,18 +15,12 @@ app.use(cors({ origin: '*', exposedHeaders: ['Content-Length', 'Content-Range', 
 
 const urlCache = new Map();
 const inFlightResolves = new Map();
-const titleCache = new Map();
+const metaCache = new Map();
 
 const BROWSER_UA =
-  'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-const AUDIUS_NODES = [
-  ['https:/', 'discoveryprovider.audius.co'].join('/'),
-  ['https:/', 'discoveryprovider2.audius.co'].join('/'),
-  ['https:/', 'discoveryprovider3.audius.co'].join('/')
-];
-
-function setBoundedCache(map, key, value, max = 250) {
+function setBoundedCache(map, key, value, max = 300) {
   if (map.size >= max) {
     const firstKey = map.keys().next().value;
     map.delete(firstKey);
@@ -52,67 +46,42 @@ function buildCleanQueries(raw) {
   return queries;
 }
 
-async function resolveViaAudius(queries) {
-  for (const q of queries) {
-    for (const node of AUDIUS_NODES) {
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 4500);
-        const res = await fetch(
-          `${node}/v1/tracks/search?query=${encodeURIComponent(q)}&limit=5&app_name=Musicadox`,
-          { signal: ctrl.signal }
-        );
-        clearTimeout(timer);
-        if (!res.ok) continue;
-        const json = await res.json();
-        const list = Array.isArray(json.data) ? json.data : [];
-        const match = list.find((t) => t && t.id && (t.duration || 0) >= 30);
-        if (match) {
-          return {
-            type: 'direct',
-            target: `audius_${match.id}`,
-            url: `${node}/v1/tracks/${match.id}/stream?app_name=Musicadox`,
-            ts: Date.now()
-          };
-        }
-      } catch (_) {}
-    }
-  }
-  return null;
-}
-
-async function resolveViaSoundCloud(queries) {
+// Busca en SoundCloud filtrando por DURACIÓN EXACTA (±5s) para que la letra sincronizada nunca se desfase
+async function resolveSoundCloudExactSync(queries, expectedDuration) {
   for (const q of queries) {
     try {
       const info = await Promise.race([
-        youtubedl(`scsearch1:${q}`, {
+        youtubedl(`scsearch5:${q}`, {
           dumpSingleJson: true,
+          flatPlaylist: false,
           noCheckCertificates: true,
           noWarnings: true,
-          noPlaylist: true,
           socketTimeout: 10,
-          retries: 0,
-          format: 'http_mp3_1_0/bestaudio[protocol^=http]/bestaudio'
+          retries: 0
         }),
         new Promise((_, rej) => setTimeout(() => rej(new Error('SC_TIMEOUT')), 10000))
       ]);
 
-      const item = info && Array.isArray(info.entries) ? info.entries[0] : info;
-      if (item && item.url && item.url.startsWith('http') && !item.url.includes('.m3u8')) {
-        return {
-          type: 'direct',
-          target: item.webpage_url || `scsearch1:${q}`,
-          url: item.url,
-          ts: Date.now()
-        };
+      const entries = info && Array.isArray(info.entries) ? info.entries : info ? [info] : [];
+      if (!entries.length) continue;
+
+      // Priorizar la pista cuya duración coincida exactamente con la original (±5 segundos)
+      let bestMatch = null;
+      if (expectedDuration > 15) {
+        bestMatch = entries.find(
+          (e) => e && e.duration && Math.abs(Number(e.duration) - expectedDuration) <= 5
+        );
       }
-      if (item && (item.webpage_url || item.url)) {
-        return {
-          type: 'temp_file',
-          target: item.webpage_url || `scsearch1:${q}`,
-          url: null,
-          ts: Date.now()
-        };
+      if (!bestMatch) {
+        bestMatch = entries.find((e) => e && (e.webpage_url || e.url) && (e.duration || 0) >= 30);
+      }
+
+      if (bestMatch) {
+        const targetUrl = bestMatch.webpage_url || bestMatch.url;
+        if (bestMatch.url && bestMatch.url.startsWith('http') && !bestMatch.url.includes('.m3u8')) {
+          return { type: 'direct', target: targetUrl, url: bestMatch.url, ts: Date.now() };
+        }
+        return { type: 'temp_file', target: targetUrl, url: null, ts: Date.now() };
       }
     } catch (_) {}
   }
@@ -131,44 +100,40 @@ async function resolveTargetSource(videoId, fallbackTitle = '') {
 
   const task = (async () => {
     const watchUrl = ['https:/', 'youtube.com', `watch?v=${videoId}`].join('/');
+    const savedMeta = metaCache.get(videoId) || {};
+    const rawTitle = fallbackTitle || savedMeta.title || '';
+    const expectedDuration = Number(savedMeta.duration) || 0;
 
-    // 1. Intento rápido en YouTube (6s máximo)
-    try {
-      const info = await Promise.race([
-        youtubedl(watchUrl, {
-          dumpSingleJson: true,
-          noCheckCertificates: true,
-          noWarnings: true,
-          noPlaylist: true,
-          socketTimeout: 6,
-          retries: 0,
-          extractorArgs: 'youtube:player_client=ios,android',
-          format: 'bestaudio[ext=m4a][protocol^=http]/bestaudio[protocol^=http]'
-        }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('YT_TIMEOUT')), 6000))
-      ]);
-      if (info && info.url && info.url.startsWith('http') && !info.url.includes('.m3u8')) {
-        const entry = { type: 'direct', target: watchUrl, url: info.url, ts: Date.now() };
-        setBoundedCache(urlCache, videoId, entry);
-        return entry;
-      }
-    } catch (_) {}
+    // 1. Intento directo en YouTube sin cuenta (clientes alternativos que no piden login)
+    for (const client of ['tv_embedded', 'web_creator', 'ios']) {
+      try {
+        const info = await Promise.race([
+          youtubedl(watchUrl, {
+            dumpSingleJson: true,
+            noCheckCertificates: true,
+            noWarnings: true,
+            noPlaylist: true,
+            socketTimeout: 6,
+            retries: 0,
+            extractorArgs: `youtube:player_client=${client}`,
+            format: 'bestaudio[ext=m4a][protocol^=http]/bestaudio[protocol^=http]'
+          }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('YT_TIMEOUT')), 6000))
+        ]);
+        if (info && info.url && info.url.startsWith('http') && !info.url.includes('.m3u8')) {
+          const entry = { type: 'direct', target: watchUrl, url: info.url, ts: Date.now() };
+          setBoundedCache(urlCache, videoId, entry);
+          return entry;
+        }
+      } catch (_) {}
+    }
 
-    const rawTitle = fallbackTitle || titleCache.get(videoId) || '';
+    // 2. Respaldo en SoundCloud con filtro de duración exacta (±5s) para mantener sincronía con la letra
     const queries = buildCleanQueries(rawTitle);
-
-    // 2. Respaldo en SoundCloud con limpieza de kanjis/corchetes
-    const scEntry = await resolveViaSoundCloud(queries);
+    const scEntry = await resolveSoundCloudExactSync(queries, expectedDuration);
     if (scEntry) {
       setBoundedCache(urlCache, videoId, scEntry);
       return scEntry;
-    }
-
-    // 3. Respaldo en Audius (nunca falla por bloqueo de IP)
-    const audiusEntry = await resolveViaAudius(queries);
-    if (audiusEntry) {
-      setBoundedCache(urlCache, videoId, audiusEntry);
-      return audiusEntry;
     }
 
     throw new Error('Sin fuente disponible');
@@ -253,7 +218,7 @@ async function pipeAudioResponse(req, res, id, title, isDownload = false) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Musicadox Backend v3.3 Triple-Fallback activo');
+  res.send('Musicadox Backend v3.5 Sync-Auto sin cuenta activo');
 });
 
 app.get('/api/search', async (req, res) => {
@@ -262,7 +227,7 @@ app.get('/api/search', async (req, res) => {
     if (!q) return res.json([]);
     const result = await ytSearch(q);
     const videos = (result.videos || []).slice(0, 15).map((v) => {
-      setBoundedCache(titleCache, v.videoId, v.title);
+      setBoundedCache(metaCache, v.videoId, { title: v.title, duration: v.seconds || 0 });
       return {
         id: v.videoId,
         title: v.title,
@@ -298,4 +263,4 @@ app.get('/api/download', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.3 Triple-Fallback activo en puerto ${PORT}`));
+app.listen(PORT, '0.0.0.0', () => console.log(`Musicadox Backend v3.5 Sync-Auto sin cuenta activo en puerto ${PORT}`));
